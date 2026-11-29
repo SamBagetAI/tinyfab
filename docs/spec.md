@@ -242,11 +242,11 @@ One local server process serves MCP (Streamable HTTP on `127.0.0.1`) and the UI.
 | `factory_update(patch, reason)` | any | Proposes an edit to `factory.yaml`; validated, written, logged as an event |
 | `task_create(brief, station?, priority?, found_in?)` | any | Adds a task (default: first station). `found_in` links work found while doing another task; such a task starts at the first station |
 | `task_list(filter)` | any | Tasks by station, state, role |
-| `task_claim(role)` | agent | Claims the next queued task its role can work; returns task, station instructions, guides, previous attempts and failure feedback |
+| `task_claim(role, wait_seconds?)` | agent | Claims the next queued task its role can work; returns task, station instructions, guides, previous attempts and failure feedback. With `wait_seconds` (max 300) the call waits for work instead of returning null; the lease starts when the task is handed over |
 | `task_heartbeat(task_id)` | agent | Renews the lease |
 | `task_release(task_id, reason)` | agent | Gives the task back to the queue |
 | `task_submit(task_id, outputs, evidence?, cost?)` | agent | Ends the attempt; tinyfab runs the station checks |
-| `check_claim()` | agent | Claims a pending judge check it is allowed to run (never its own work) |
+| `check_claim(role?, wait_seconds?)` | agent | Claims a pending judge check it is allowed to run (never its own work); can wait for one like `task_claim` |
 | `check_report(check_id, score, comments)` | agent | Returns a judge result |
 | `failure_tag(attempt_id, cause, note)` | any | Root cause of a failed check: `spec`, `harness`, `agent`, `other` |
 | `task_approve(task_id, note?)` | human via agent | Passes a gate or human check |

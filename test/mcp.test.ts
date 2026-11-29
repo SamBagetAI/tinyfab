@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { startServer, type RunningServer } from "../src/http.js";
+import type { Engine } from "../src/engine/engine.js";
 import { makeEngine, tempProject } from "./helpers.js";
 
 let running: RunningServer | undefined;
@@ -119,5 +120,170 @@ describe("MCP server: three agents run the content factory", () => {
     expect(await call(writer, "task_create", { brief: "x", found_in: 999 })).toHaveProperty("error");
     const detail = await call(writer, "task_get", { task_id: parent.id });
     expect(detail.follow_ups).toMatchObject([{ id: child.id, state: "awaiting_approval" }]);
+  });
+});
+
+const listenerCount = (engine: Engine) => (engine as unknown as { listeners: Set<unknown> }).listeners.size;
+
+async function untilTrue(fn: () => boolean, ms = 3000) {
+  const end = Date.now() + ms;
+  while (!fn()) {
+    if (Date.now() > end) throw new Error("condition not met in time");
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+describe("MCP server: claims that wait for work", () => {
+  it("a waiting task_claim returns a task created later, with a lease that starts at the claim", async () => {
+    let clock = Date.parse("2026-11-29T10:00:00Z");
+    const engine = makeEngine(tempProject(), () => new Date(clock));
+    running = await startServer(engine, 0);
+    const writer = await connect(running.port);
+    const human = await connect(running.port);
+    await call(writer, "agent_register", { name: "writer-1", roles: ["writer"] });
+    await call(human, "agent_register", { name: "sam" });
+
+    const baseline = listenerCount(engine);
+    const waiting = call(writer, "task_claim", { role: "writer", wait_seconds: 10 });
+    await untilTrue(() => listenerCount(engine) === baseline + 1);
+    clock += 60_000;
+    const t = await call(human, "task_create", { brief: "Note to beta users", station: "draft" });
+    const started = Date.now();
+    const claim = await waiting;
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(claim.task).toMatchObject({ id: t.id, state: "working", claimed_by: claim.task.claimed_by });
+    expect(Date.parse(claim.station.lease_until)).toBeGreaterThan(clock);
+    expect(listenerCount(engine)).toBe(baseline);
+  });
+
+  it("answers null after the wait, at once without one, and refuses more than 300 s", async () => {
+    running = await startServer(makeEngine(tempProject()), 0);
+    const writer = await connect(running.port);
+    await call(writer, "agent_register", { name: "writer-1", roles: ["writer"] });
+
+    let started = Date.now();
+    const none = await call(writer, "task_claim", { role: "writer" });
+    expect(none.task).toBeNull();
+    expect(Date.now() - started).toBeLessThan(500);
+    expect((await call(writer, "task_claim", { role: "writer", wait_seconds: 0 })).task).toBeNull();
+
+    started = Date.now();
+    const waited = await call(writer, "task_claim", { role: "writer", wait_seconds: 1 });
+    expect(waited.task).toBeNull();
+    expect(waited.message).toMatch(/after waiting 1 s/);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(900);
+
+    const tooLong = (await writer.callTool({ name: "task_claim", arguments: { role: "writer", wait_seconds: 301 } })) as { isError?: boolean; content: { text: string }[] };
+    expect(tooLong.isError).toBe(true);
+    expect(tooLong.content[0]!.text).toMatch(/300/);
+    expect((await call(writer, "check_claim", { wait_seconds: 301 })).error).toMatch(/300/);
+  });
+
+  it("two waiters on one role: one task goes to exactly one, the next task to the other", async () => {
+    const engine = makeEngine(tempProject());
+    running = await startServer(engine, 0);
+    const a = await connect(running.port);
+    const b = await connect(running.port);
+    const human = await connect(running.port);
+    await call(a, "agent_register", { name: "writer-a", roles: ["writer"] });
+    await call(b, "agent_register", { name: "writer-b", roles: ["writer"] });
+    await call(human, "agent_register", { name: "sam" });
+
+    const baseline = listenerCount(engine);
+    const results: Record<string, { task: { id: number; claimed_by: string } }> = {};
+    const wa = call(a, "task_claim", { role: "writer", wait_seconds: 10 }).then((r) => (results.a = r));
+    const wb = call(b, "task_claim", { role: "writer", wait_seconds: 10 }).then((r) => (results.b = r));
+    await untilTrue(() => listenerCount(engine) === baseline + 2);
+
+    const t1 = await call(human, "task_create", { brief: "First", station: "draft" });
+    await untilTrue(() => Object.keys(results).length === 1);
+    expect(listenerCount(engine)).toBe(baseline + 1);
+    const t2 = await call(human, "task_create", { brief: "Second", station: "draft" });
+    await Promise.all([wa, wb]);
+    expect([results.a!.task.id, results.b!.task.id].sort()).toEqual([t1.id, t2.id]);
+    expect(results.a!.task.claimed_by).not.toBe(results.b!.task.claimed_by);
+  });
+
+  it("a waiting check_claim gets a judge check when work is submitted, never the waiter's own", async () => {
+    const engine = makeEngine(tempProject());
+    running = await startServer(engine, 0);
+    const writer = await connect(running.port);
+    const reviewer = await connect(running.port);
+    const human = await connect(running.port);
+    // The writer also holds the reviewer role, so only the name and session rule keep it off its own work.
+    await call(writer, "agent_register", { name: "writer-1", roles: ["writer", "reviewer"] });
+    await call(reviewer, "agent_register", { name: "reviewer-1", roles: ["reviewer"] });
+    await call(human, "agent_register", { name: "sam" });
+
+    const t = await call(human, "task_create", { brief: "Note to beta users", station: "draft" });
+    await call(writer, "task_claim", { role: "writer" });
+
+    const baseline = listenerCount(engine);
+    const judged = call(reviewer, "check_claim", { wait_seconds: 10 });
+    const own = call(writer, "check_claim", { wait_seconds: 1 });
+    await untilTrue(() => listenerCount(engine) === baseline + 2);
+    await call(writer, "task_submit", { task_id: t.id, outputs: { text: "Short and true.", sources: "changelog" } });
+
+    const j = await judged;
+    expect(j.check.name).toBe("claims");
+    expect(j.task.id).toBe(t.id);
+    expect((await own).check).toBeNull();
+    expect(listenerCount(engine)).toBe(baseline);
+  });
+
+  it("a cancelled wait or a closed session leaves no listener behind", async () => {
+    const engine = makeEngine(tempProject());
+    running = await startServer(engine, 0);
+    const writer = await connect(running.port);
+    const human = await connect(running.port);
+    await call(writer, "agent_register", { name: "writer-1", roles: ["writer"] });
+    await call(human, "agent_register", { name: "sam" });
+    const baseline = listenerCount(engine);
+
+    const abort = new AbortController();
+    const cancelled = writer.callTool({ name: "task_claim", arguments: { role: "writer", wait_seconds: 30 } }, undefined, { signal: abort.signal });
+    await untilTrue(() => listenerCount(engine) === baseline + 1);
+    abort.abort();
+    await expect(cancelled).rejects.toThrow();
+    await untilTrue(() => listenerCount(engine) === baseline);
+
+    const closing = await connect(running.port);
+    await call(closing, "agent_register", { name: "writer-2", roles: ["writer"] });
+    const pending = closing.callTool({ name: "task_claim", arguments: { role: "writer", wait_seconds: 30 } }).catch(() => null);
+    await untilTrue(() => listenerCount(engine) === baseline + 1);
+    await (closing.transport as StreamableHTTPClientTransport).terminateSession();
+    await closing.close();
+    await pending;
+    await untilTrue(() => listenerCount(engine) === baseline);
+
+    const t = await call(human, "task_create", { brief: "Nobody is waiting", station: "draft" });
+    expect((await call(human, "task_get", { task_id: t.id })).task.state).toBe("queued");
+  });
+
+  it("a lease that expires while someone waits makes the task claimable by the waiter", async () => {
+    let clock = Date.parse("2026-11-29T10:00:00Z");
+    const engine = makeEngine(tempProject(), () => new Date(clock));
+    running = await startServer(engine, 0);
+    const first = await connect(running.port);
+    const second = await connect(running.port);
+    const human = await connect(running.port);
+    await call(first, "agent_register", { name: "writer-1", roles: ["writer"] });
+    await call(second, "agent_register", { name: "writer-2", roles: ["writer"] });
+    await call(human, "agent_register", { name: "sam" });
+
+    const t = await call(human, "task_create", { brief: "Note to beta users", station: "draft" });
+    await call(first, "task_claim", { role: "writer" });
+    const baseline = listenerCount(engine);
+    const waiting = call(second, "task_claim", { role: "writer", wait_seconds: 10 });
+    await untilTrue(() => listenerCount(engine) === baseline + 1);
+
+    clock += 24 * 3600_000;
+    // Any event (or the 5 s poll) makes the waiter retry; its claim sweeps the expired lease.
+    await call(human, "agent_register", { name: "sam-again" });
+    const claim = await waiting;
+    expect(claim.task.id).toBe(t.id);
+    expect(claim.attempt.n).toBe(2);
+    const trace = await call(human, "trace_get", { task_id: t.id });
+    expect(trace.map((e: { type: string }) => e.type)).toContain("lease_expired");
   });
 });

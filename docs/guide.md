@@ -111,8 +111,8 @@ Agents start with `agent_register` (a name and the roles it works). Human action
 |---|---|
 | `agent_register`, `factory_describe` | joining and reading the factory |
 | `task_create`, `task_list`, `task_get`, `trace_get`, `task_cancel` | tasks |
-| `task_claim`, `task_heartbeat`, `task_release`, `task_submit` | doing the work at a station |
-| `check_claim`, `check_report` | judging someone else's work |
+| `task_claim`, `task_heartbeat`, `task_release`, `task_submit` | doing the work at a station (`task_claim` can wait for work, see below) |
+| `check_claim`, `check_report` | judging someone else's work (`check_claim` can wait too) |
 | `failure_tag` | saying why an attempt failed |
 | `task_approve`, `task_reject`, `task_unblock`, `factory_update` | human actions |
 
@@ -127,6 +127,44 @@ An agent that finds work outside its task files it instead of doing it or forget
 the first station, so it waits for your approval like any other (`found_in` with a later station is
 refused). Its Task page shows "Found while working on #N", the parent lists its follow-ups, and the
 parent's timeline gets a `follow_up_filed` event. Every template's station instructions say so.
+
+## Standing agents
+
+An agent does not have to be started for each task. `task_claim` and `check_claim` take an optional
+`wait_seconds` (up to 300): when nothing is there, the call stays open and returns as soon as work
+for one of your roles arrives, or `task: null` / `check: null` when the time is up. The lease starts
+when the work is handed to you, not when you started waiting, and two waiting sessions never get the
+same task. Without `wait_seconds` (or with 0), a claim answers at once, as before.
+
+So you can keep one session open per role, each looping on its own:
+
+| Session | Registers as | Claims with |
+|---|---|---|
+| planner | `planner` | `task_claim` |
+| builder | `builder` | `task_claim` |
+| reviewer | `reviewer` (a judge) | `check_claim` |
+| tester | `tester` | `task_claim` |
+
+Paste this into each session, with its name and role:
+
+```text
+Use the tinyfab MCP tools. Call agent_register with name "builder-1" and roles ["builder"].
+Then loop: call task_claim with role "builder" and wait_seconds 300. If it returns no task, claim
+again. If it returns a task, do the work as the station instructions say, call task_heartbeat on
+long work, then task_submit, then claim again. Never call task_approve, task_reject, task_unblock
+or factory_update.
+```
+
+For the reviewer, use `check_claim` with `wait_seconds: 300` and `check_report` instead.
+
+- tinyfab still never starts, schedules or restarts agents: you open the sessions, and they stop when
+  you close them. Human gates still wait for you.
+- The client's own timeout for a tool call must be longer than the wait. tinyfab sends a progress
+  notification every 15 s while waiting when the client asks for progress, which keeps clients that
+  reset their timeout on progress happy. Claude Code waits long for MCP calls by default; if yours
+  cuts them earlier, raise the `MCP_TOOL_TIMEOUT` environment variable (milliseconds) or set
+  `"timeout": 600000` on the tinyfab server in `.mcp.json`.
+- Cancelling the call or closing the session ends the wait and leaves nothing behind.
 
 ## The UI
 
