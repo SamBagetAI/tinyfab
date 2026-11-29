@@ -267,9 +267,22 @@ number, a one-line title (the brief's first sentence; "Found while working on ta
 small "from #N"), a track with one cell per station plus "shipped" (filled behind, tall at the
 current station: yellow when it needs you, outlined when queued) and the status in words ("approve
 the plan", "building · builder-n", "queued for test"). Done tasks are one "N shipped" line that opens
-on the last 5. On a phone the track hides and the status is one word. **Task**: the decision card,
-then every attempt, output, check grade and the timeline. **Factory**: a live factory floor, then the
-stations, checks, roles and versions.
+on the last 5. On a phone the track hides and the status is one word. **Factory**: a live factory
+floor, then the stations, checks, roles and versions.
+
+**Task** (`#/task/N`, opened from a row or a box on the floor) leads with the decision. A task that
+waits for you has a yellow NEEDS YOU tag, the agent's Recommendation as the headline, three short
+rows (What changes, Risk, Checks) and one command to say to your agent, `approve task N` (or
+`unblock task N` for a blocked task), with a COPY button. The page never approves anything itself:
+COPY only puts the command on your clipboard, and you approve, reject or unblock through your agent.
+When the card carries the work itself (a post, a verdict), it sits under the three rows. Checks read
+in one line: "All passed", "2 of 3 passed · ci running", "review failed (score 3)" or "lint
+skipped" (a skipped check is never counted as passed). Any other task shows its title, its station,
+its state in words and its checks, with no tag and no command. Everything else sits behind one closed
+"Plan, brief and history" row: the rest of the decision card, the plan, the brief, feedback,
+attempts (one line each with cost), checks, approvals and notes, and linked tasks, each closed with a
+one-line summary. Long text shows its first lines and "show all"; a log shows its last 12 lines,
+repeated lines grouped as "×3", and "show all" for the rest. The page refreshes on live events.
 **Metrics**: time per station, first-try pass rate, check pass rates, failures by root cause, human
 touchpoints, and cost by station, agent, role, task, retries and judge checks, measured and reported
 kept apart (see [Cost](#cost)).
@@ -277,7 +290,7 @@ kept apart (see [Cost](#cost)).
 The home page is the new UI (React and shadcn/ui, in `web/`): Schibsted Grotesk for words and
 JetBrains Mono for numbers, ids and labels, both shipped in the package (nothing loads from the
 internet), square corners, hairline rules, and safety yellow only for what needs you. It follows the
-system's light or dark mode and stops moving under reduced motion. Task, Metrics and Factory are
+system's light or dark mode and stops moving under reduced motion. Metrics and Factory are
 still the classic UI, at `/classic/`, until they move over.
 
 The tinyfab ant is the logo and the tab icon. An empty board shows the ant and a line on how to

@@ -6,14 +6,12 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { type Board, type Cell, doneCountOf, listModel, type Row } from "@/lib/board";
+import { taskHref } from "./TaskPage";
 
 export interface Factory {
   name?: string;
   stations?: { id: string; counts?: Record<string, number> }[];
 }
-
-/** Task pages are still the classic ones until task 27 brings the decision page over. */
-const taskHref = (id: number) => `/classic/#/task/${id}`;
 
 export function Home({ board, factory, metrics, error }: { board: Board | null; factory: Factory | null; metrics: unknown; error: string | null }) {
   const model = useMemo(() => (board ? listModel(board, doneCountOf(factory)) : null), [board, factory]);
