@@ -287,6 +287,7 @@ export class Engine {
       },
       guides: this.guidesFor(role),
       upstream: this.upstreamOutputs(row.id, station.id),
+      human_notes: this.humanNotes(row.id),
       feedback: row.feedback,
       previous_attempts: this.previousAttempts(row.id, station.id),
     };
@@ -398,6 +399,7 @@ export class Engine {
       rubric: existsSync(rubricPath) ? readFileSync(rubricPath, "utf8") : `(missing rubric ${check.rubric})`,
       guides: this.guidesFor(row.role),
       upstream: this.upstreamOutputs(row.task_id, station.id),
+      human_notes: this.humanNotes(row.task_id),
       outputs,
       evidence: row.evidence_json ? JSON.parse(row.evidence_json) : [],
       how_to_report: `Grade the outputs against the brief and the rubric only. Call check_report with a score and comments; it passes when ${check.pass}. On a fail, the comments become the worker's feedback: say exactly what to fix.`,
@@ -763,6 +765,13 @@ export class Engine {
     }
     if (evidence.length) writeFileSync(join(dir, "evidence.json"), JSON.stringify(evidence, null, 2));
     return index;
+  }
+
+  /** Notes humans left when approving or rejecting this task: they often carry conditions for the next station. */
+  private humanNotes(taskId: number) {
+    return this.db
+      .prepare("SELECT station, decision, note, at FROM approvals WHERE task_id = ? AND note IS NOT NULL AND note != '' ORDER BY id")
+      .all(taskId);
   }
 
   /** Outputs of the latest passed attempt at every other station this task went through (e.g. the approved plan). */

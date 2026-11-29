@@ -107,10 +107,11 @@ describe("dev template", () => {
     e.claim(planner.id, "planner");
     await e.submit(planner.id, t.id, { plan: "Goal: tinyfab status prints the board." });
     expect(e.getTask(t.id).task).toMatchObject({ station: "plan", state: "awaiting_approval" });
-    e.approve(t.id, "plan ok", human.id);
+    e.approve(t.id, "plan ok, but keep status read-only", human.id);
 
     const c = e.claim(builder.id, "builder")!;
     expect(c.upstream).toEqual([{ station: "plan", outputs: { plan: "Goal: tinyfab status prints the board." } }]);
+    expect(c.human_notes).toMatchObject([{ station: "plan", decision: "approved", note: "plan ok, but keep status read-only" }]);
     expect(c.station.checks.map((x) => x.name)).toEqual(["typecheck", "tests", "review"]);
     expect(reviewer.roles).toEqual(["reviewer"]);
   });

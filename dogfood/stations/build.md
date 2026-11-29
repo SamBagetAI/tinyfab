@@ -1,6 +1,6 @@
 # Build
 
-Implement the approved plan (in `upstream`, from the plan station) on a new local branch.
+Implement the approved plan (in `upstream`, from the plan station) on a new local branch. Notes the human left when approving (in `human_notes`) are part of the plan and win over it.
 
 1. Create a branch from the main branch, for example `tinyfab/task-<id>-<slug>`. Never commit to the main branch.
 2. Make the change and its tests. Keep it to the plan; note anything you had to change.
