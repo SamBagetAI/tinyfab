@@ -32,9 +32,11 @@ stations:
     outputs:
       - { name: branch, kind: text }
       - { name: summary, kind: text }
-      - { name: diff, kind: diff }
+      - { name: diff, kind: diff, required: false }   # written by the diff check from `branch`; do not send it
     checks:
-      # Each command runs in a temporary checkout of the submitted branch. Adapt to your stack.
+      # tinyfab writes `git diff main...<branch>` as the diff output. Change "main" if your base differs.
+      - { type: command, name: diff, run: "sh checks/diff.sh main" }
+      # Each command below runs in a temporary checkout of the submitted branch. Adapt to your stack.
       - { type: command, name: typecheck, run: "sh checks/in-branch.sh npm run typecheck", timeout_s: 300 }
       - { type: command, name: tests, run: "sh checks/in-branch.sh npm test", timeout_s: 600 }
       - { type: judge, name: review, role: reviewer, rubric: rubrics/review.md, pass: "score >= 4" }

@@ -76,8 +76,13 @@ stations:
 | `holdout` | tinyfab, with files outside the project | the scorer prints `{"pass": true}` | only the score and a one-line summary |
 
 Commands get each output as a file path in `TINYFAB_OUTPUT_<NAME>`, and holdout scorers get their
-files in `TINYFAB_HOLDOUT_DIR`. In the dev template, `checks/in-branch.sh <command>` runs the command
-on a clean temporary checkout of the submitted branch.
+files in `TINYFAB_HOLDOUT_DIR`. Optional outputs the agent did not send get a path too: a command
+check that passes may write one, and tinyfab stores what it wrote as that output (replacing what the
+agent sent, if anything) and records an `output_written` event. In the dev template,
+`checks/in-branch.sh <command>` runs the command on a clean temporary checkout of the submitted
+branch, and the first check, `checks/diff.sh main`, writes `git diff main...<branch>` as the `diff`
+output, so builders do not paste it. It fails on an empty diff or one over 60000 chars
+(`--max-chars N` to change it).
 
 A failed check sends the task back with the check's output as feedback, up to `retry` times, then
 blocks it or sends it to another station. Tag what went wrong with `failure_tag` (`spec`, `harness`,

@@ -9,8 +9,8 @@ Implement the approved plan (in `upstream`, from the plan station) on a new loca
 5. Output:
    - `branch`: the branch name only.
    - `summary`: what changed and why, and anything that differs from the plan.
-   - `diff`: `git diff <main>...<branch>`.
-6. Submit. tinyfab runs the checks in a clean checkout of your branch, then a reviewer agent grades the diff. On a fail you get the output and the reviewer's comments.
+   Do not send a diff: tinyfab computes it from `branch` (`git diff main...<branch>`).
+6. Submit. tinyfab stores the diff of your branch, runs the checks in a clean checkout of it, then a reviewer agent grades the diff. On a fail you get the output and the reviewer's comments.
 
 ## Work found along the way
 

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -256,5 +256,72 @@ describe("engine: work found along the way", () => {
     expect(cols).toContain("found_in");
     expect(db.prepare("SELECT found_in FROM tasks WHERE id = 1").get()).toEqual({ found_in: null });
     db.close();
+  });
+});
+
+describe("engine: outputs written by a command check", () => {
+  const DIFF = "diff --git a/x b/x\n--- a/x\n+++ b/x\n+one\n+two\n-three\n";
+  function project(script: string) {
+    const root = tempProject("blank");
+    writeFileSync(join(root, "write.sh"), script);
+    writeFileSync(
+      join(root, "factory.yaml"),
+      `version: 1
+name: t
+roles: { b: {}, r: {} }
+stations:
+  - id: build
+    role: b
+    outputs:
+      - { name: branch, kind: text }
+      - { name: diff, kind: diff, required: false }
+    checks:
+      - { type: command, name: diff, run: "sh write.sh" }
+      - { type: judge, name: review, role: r, pass: "score >= 4", rubric: rubric.md }
+    gate: human
+`,
+    );
+    writeFileSync(join(root, "rubric.md"), "Grade it.");
+    const e = makeEngine(root);
+    const b = e.registerAgent("b", ["b"]);
+    const r = e.registerAgent("r", ["r"]);
+    const t = e.createTask("x", "issue");
+    e.claim(b.id, "b");
+    return { e, b, r, t };
+  }
+  const writer = `printf '${DIFF.replace(/\n/g, "\\n")}' > "$TINYFAB_OUTPUT_DIFF"\n`;
+
+  it("stores an optional output the check wrote, for the judge, the gate and the trace", async () => {
+    const { e, b, r, t } = project(writer);
+    await e.submit(b.id, t.id, { branch: "feature" });
+    const j = e.claimCheck(r.id)!;
+    expect(j.outputs).toEqual({ branch: "feature", diff: DIFF });
+    await e.reportCheck(r.id, j.check.id, 5, "ok");
+    expect(e.gateView(t.id).size).toEqual({ files: 1, added: 2, removed: 1 });
+    const ev = e.trace(t.id).find((x) => x.type === "output_written")!;
+    expect(ev.actor).toBe("system");
+    expect(ev.payload).toMatchObject({ output: "diff", check: "diff", chars: DIFF.length });
+  });
+
+  it("replaces what the agent sent with what the check wrote", async () => {
+    const { e, b, r, t } = project(writer);
+    await e.submit(b.id, t.id, { branch: "feature", diff: "see the branch" });
+    expect(e.claimCheck(r.id)!.outputs.diff).toBe(DIFF);
+    expect(e.trace(t.id).filter((x) => x.type === "output_written")).toHaveLength(1);
+  });
+
+  it("keeps nothing from a failed check", async () => {
+    const { e, b, t } = project(`${writer}exit 1\n`);
+    await e.submit(b.id, t.id, { branch: "feature" });
+    const attempt = e.getTask(t.id).attempts.at(-1)!;
+    expect(attempt.outputs).toEqual({ branch: expect.any(String) });
+    expect(e.trace(t.id).some((x) => x.type === "output_written")).toBe(false);
+  });
+
+  it("records nothing when a check leaves the outputs alone", async () => {
+    const { e, b, r, t } = project("true\n");
+    await e.submit(b.id, t.id, { branch: "feature", diff: DIFF });
+    expect(e.claimCheck(r.id)!.outputs.diff).toBe(DIFF);
+    expect(e.trace(t.id).some((x) => x.type === "output_written")).toBe(false);
   });
 });

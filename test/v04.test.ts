@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -112,7 +112,7 @@ describe("dev template", () => {
     const c = e.claim(builder.id, "builder")!;
     expect(c.upstream).toEqual([{ station: "plan", outputs: { plan: "Goal: tinyfab status prints the board." } }]);
     expect(c.human_notes).toMatchObject([{ station: "plan", decision: "approved", note: "plan ok, but keep status read-only" }]);
-    expect(c.station.checks.map((x) => x.name)).toEqual(["typecheck", "tests", "review"]);
+    expect(c.station.checks.map((x) => x.name)).toEqual(["diff", "typecheck", "tests", "review"]);
     expect(e.describe().stations.map((s) => [s.id, s.role, s.next])).toEqual([
       ["plan", "planner", "build"],
       ["build", "builder", "test"],
@@ -164,6 +164,53 @@ describe("dev template", () => {
     expect(run("nope", "true")).toMatchObject({ status: 2, stdout: expect.stringContaining('Branch "nope" not found') });
     expect(run("x;rm -rf /", "true").status).toBe(2);
     expect(git("worktree", "list").toString().trim().split("\n")).toHaveLength(1); // cleaned up
+  });
+});
+
+describe("diff.sh", () => {
+  it("writes the real diff of the submitted branch and refuses bad branches, empty or oversized diffs", () => {
+    const repo = mkdtempSync(join(tmpdir(), "tinyfab-git-"));
+    const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { stdio: "pipe" });
+    const commit = (m: string) => git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", m);
+    git("init", "-q", "-b", "main");
+    commit("init");
+    git("branch", "empty");
+    git("checkout", "-q", "-b", "feature");
+    writeFileSync(join(repo, "only-on-branch.txt"), "hi\n");
+    git("add", ".");
+    commit("feature");
+    git("checkout", "-q", "main");
+
+    const branchFile = join(repo, "branch.txt");
+    const diffFile = join(repo, "diff.patch");
+    const run = (branch: string, ...args: string[]) => {
+      writeFileSync(branchFile, branch + "\n");
+      rmSync(diffFile, { force: true });
+      return spawnSync("sh", [join(TEMPLATES, "dev/checks/diff.sh"), "main", ...args], {
+        cwd: repo,
+        env: { ...process.env, TINYFAB_OUTPUT_BRANCH: branchFile, TINYFAB_OUTPUT_DIFF: diffFile },
+        encoding: "utf8",
+      });
+    };
+    expect(run("feature").status).toBe(0);
+    expect(readFileSync(diffFile, "utf8")).toBe(git("diff", "main...feature").toString());
+    expect(readFileSync(diffFile, "utf8")).toContain("+hi");
+    expect(run("nope")).toMatchObject({ status: 2, stdout: expect.stringContaining('Branch "nope" not found') });
+    expect(run("x;rm -rf /").status).toBe(2);
+    expect(run("empty")).toMatchObject({ status: 1, stdout: expect.stringContaining("no changes") });
+    expect(run("feature", "--max-chars", "10")).toMatchObject({ status: 1, stdout: expect.stringContaining("over the limit of 10") });
+    expect(existsSync(diffFile)).toBe(false);
+  });
+
+  it("is the same in the dev template and in dogfood, and runs before the other build checks", () => {
+    const dogfood = join(TEMPLATES, "..", "dogfood");
+    expect(readFileSync(join(dogfood, "checks/diff.sh"), "utf8")).toBe(readFileSync(join(TEMPLATES, "dev/checks/diff.sh"), "utf8"));
+    for (const dir of [join(TEMPLATES, "dev"), dogfood]) {
+      const build = parseFactory(readFileSync(join(dir, "factory.yaml"), "utf8")).stations.find((st) => st.id === "build")!;
+      expect(build.checks[0]).toMatchObject({ type: "command", name: "diff", run: "sh checks/diff.sh main" });
+      expect(build.outputs.find((o) => o.name === "diff")!.required).toBe(false);
+      expect(readFileSync(join(dir, "stations/build.md"), "utf8")).toContain("Do not send a diff");
+    }
   });
 });
 
