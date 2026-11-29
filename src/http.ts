@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { dirname, join } from "node:path";
+import { dirname, extname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
@@ -15,9 +15,13 @@ export interface RunningServer {
   close(): Promise<void>;
 }
 
-const UI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "ui");
+const HERE = dirname(fileURLToPath(import.meta.url));
+/** The React UI, built by `npm run build:ui` into dist/ui, next to this file once compiled. */
+const WEB_DIR = join(HERE, "ui");
+/** The classic UI (plain files in ui/), served under /classic/ until task 29 removes it. */
+const UI_DIR = join(HERE, "..", "ui");
 const STATIC: Record<string, [file: string, type: string]> = {
-  "/": ["index.html", "text/html; charset=utf-8"],
+  "/classic/": ["index.html", "text/html; charset=utf-8"],
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
   "/app.css": ["app.css", "text/css; charset=utf-8"],
   "/floor.js": ["floor.js", "text/javascript; charset=utf-8"],
@@ -31,6 +35,8 @@ export interface ServerOptions {
    * before tinyfab ends it and returns its claimed work to the queue. Default 60 s.
    */
   sessionGraceMs?: number;
+  /** Where the built React UI is. Default: dist/ui next to the compiled server. */
+  webDir?: string;
 }
 
 /** Default grace before a session whose connections all dropped is ended. */
@@ -55,6 +61,8 @@ export async function startServer(engine: Engine, port: number, host = "127.0.0.
   const streams = new Set<ServerResponse>();
   const allowedHosts = [`127.0.0.1:${port}`, `localhost:${port}`];
   const graceMs = opts.sessionGraceMs ?? SESSION_GRACE_MS;
+  // The built UI's files, listed once at start: only these exact paths are served.
+  const web = webFiles(opts.webDir ?? WEB_DIR);
   // On shutdown, sessions close without releasing work: a restart keeps claims and leases decide.
   let shuttingDown = false;
 
@@ -155,6 +163,10 @@ export async function startServer(engine: Engine, port: number, host = "127.0.0.
       if (path === "/status.txt") return sendText(res, statusText(engine));
       if (path === "/api/stream") return handleStream(req, res);
       if (path.startsWith("/api/")) return handleApi(path, res);
+      const built = web.get(path);
+      if (built) return sendBuilt(res, path, built);
+      if (path === "/") return sendMissingUi(res);
+      if (path === "/classic") return res.writeHead(301, { location: "/classic/" }).end();
       const asset = STATIC[path];
       if (asset) return sendFile(res, asset[0], asset[1]);
       return send(res, 404, { error: "not found" });
@@ -224,4 +236,45 @@ function sendFile(res: ServerResponse, file: string, type: string) {
   const p = join(UI_DIR, file);
   if (!existsSync(p)) return send(res, 500, { error: `UI file ${file} missing` });
   res.writeHead(200, { "content-type": type, "cache-control": "no-cache", "x-content-type-options": "nosniff" }).end(readFileSync(p));
+}
+
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".woff2": "font/woff2",
+  ".woff": "font/woff",
+  ".json": "application/json",
+};
+
+/** Every file of the built UI by its URL path ("/" for index.html). Empty when the UI is not built. */
+function webFiles(dir: string): Map<string, string> {
+  const files = new Map<string, string>();
+  if (!existsSync(join(dir, "index.html"))) return files;
+  for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || !(extname(entry.name) in TYPES)) continue;
+    const file = join(entry.parentPath, entry.name);
+    files.set("/" + relative(dir, file).split(sep).join("/"), file);
+  }
+  files.set("/", join(dir, "index.html"));
+  files.delete("/index.html");
+  return files;
+}
+
+function sendBuilt(res: ServerResponse, path: string, file: string) {
+  // Hashed asset names change with their content, so they can be cached for good; the page cannot.
+  const cache = path.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache";
+  res.writeHead(200, { "content-type": TYPES[extname(file)], "cache-control": cache, "x-content-type-options": "nosniff" }).end(readFileSync(file));
+}
+
+function sendMissingUi(res: ServerResponse) {
+  res
+    .writeHead(503, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" })
+    .end(
+      `<!doctype html><meta charset="utf-8"><title>tinyfab</title><body style="font:15px/1.5 system-ui;margin:48px">` +
+        `<p>The tinyfab UI is not built. Run <code>npm run build</code> in the tinyfab folder, then restart <code>tinyfab serve</code>.</p>` +
+        `<p>The classic UI is at <a href="/classic/">/classic/</a>.</p></body>`,
+    );
 }

@@ -1,0 +1,69 @@
+/* The current floor drawing (ui/floor.js), restyled to the mock v3 tokens until task 28 redraws it. */
+.floor {
+  --fl-ink: #141414; --fl-floor: var(--paper-2); --fl-belt: #e4dfd2; --fl-dash: #b9b2a2;
+  --fl-body: #5b3a29; --fl-head: #6d4633; --fl-stripe: #7a5240; --fl-paper: #fbfaf6; --fl-card: #e9d6a6; --fl-tape: #c9a65a;
+}
+@media (prefers-color-scheme: dark) {
+  .floor { --fl-ink: #d9d2c3; --fl-belt: #34312b; --fl-dash: #57524a; --fl-paper: #f0efec; }
+}
+.floor-svg { display: block; }
+.fl-ink { stroke: var(--fl-ink); fill: none; }
+.fl-body { fill: var(--fl-body); }
+.fl-head { fill: var(--fl-head); }
+.fl-stripe { stroke: var(--fl-stripe); fill: none; }
+.fl-hat { fill: #fab219; }
+.fl-paper { fill: var(--fl-paper); }
+.fl-dot { fill: var(--fl-ink); stroke: none; }
+.fl-card { fill: var(--fl-card); }
+.fl-tape { stroke: var(--fl-tape); fill: none; }
+.fl-check { stroke: #0ca30c; fill: none; }
+.fl-wood { fill: #c98f5a; }
+.fl-metal { fill: #b8bdc2; }
+.fl-metal-s { stroke: #b8bdc2; fill: none; }
+.fl-glass { fill: #cfe6ff; }
+.fl-shine, .fl-line { stroke: #8fa3b8; fill: none; }
+.fl-potion { fill: #7ad17a; }
+.fl-belt { fill: var(--fl-belt); }
+.fl-belt-dash { stroke: var(--fl-dash); fill: none; }
+.fl-roof { fill: var(--fl-belt); }
+.fl-wall { fill: var(--fl-belt); }
+.fl-flag { fill: var(--paper); }
+.fl-flag.up { fill: var(--hat); }
+.fl-truck-bed { fill: #8a6a4f; }
+.fl-truck-cab { fill: var(--fl-belt); }
+.fl-wheel { fill: #2b2a27; }
+.fl-band-moving { fill: var(--ink); }
+.fl-band-blocked { fill: var(--hat); }
+.fl-box.needs .fl-card { fill: var(--hat); }
+.fl-box:focus-visible { outline: none; }
+.fl-box:focus-visible .fl-card, .fl-box:hover .fl-card { stroke: var(--ink); stroke-width: 3; }
+.fl-id { font: 600 9px var(--mono); fill: #1d1b18; text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
+.fl-label, .fl-small, .fl-station-id, .fl-name, .fl-z { font-family: var(--mono); }
+.fl-label { font-size: 12px; fill: var(--ink-2); }
+.fl-name { font-size: 12.5px; font-weight: 600; fill: var(--ink); }
+.fl-name.needs { fill: var(--ink); }
+.fl-small { font-size: 11px; fill: var(--ink-3); }
+.fl-tag { font-family: var(--mono); font-size: 11px; font-weight: 600; fill: var(--ink-2); }
+.fl-station-id { font-size: 12px; font-weight: 600; fill: var(--ink-2); }
+.fl-z { font-size: 11px; font-weight: 600; fill: var(--ink-3); }
+.fl-z.big { font-size: 15px; }
+.fl-bob { animation: fl-bob 0.6s ease-in-out infinite; }
+.fl-leg-a, .fl-leg-b { transform-box: fill-box; transform-origin: 50% 0%; animation: fl-step 0.6s ease-in-out infinite; }
+.fl-leg-b { animation-direction: reverse; }
+.fl-antenna { transform-box: fill-box; transform-origin: 0% 100%; animation: fl-sway 2.4s ease-in-out infinite; }
+.fl-blink { transform-box: fill-box; transform-origin: 50% 50%; animation: fl-blink 4.8s infinite; }
+.fl-zzz text { animation: fl-zzz 3s ease-in-out infinite; }
+.fl-zzz text:nth-child(2) { animation-delay: 0.5s; }
+.fl-zzz text:nth-child(3) { animation-delay: 1s; }
+.floor-svg.moving .fl-belt-dash { animation: fl-belt 1.2s linear infinite; }
+.floor-svg.moving .fl-roller { transform-box: fill-box; transform-origin: 50% 50%; animation: fl-spin 1.2s linear infinite; }
+.fl-flag.up { transform-box: fill-box; transform-origin: 0% 50%; animation: fl-wave 1.6s ease-in-out infinite; }
+@keyframes fl-bob { 0%, 100% { transform: translateY(0) } 50% { transform: translateY(-2.5px) } }
+@keyframes fl-step { 0%, 100% { transform: rotate(-14deg) } 50% { transform: rotate(14deg) } }
+@keyframes fl-sway { 0%, 100% { transform: rotate(-6deg) } 50% { transform: rotate(6deg) } }
+@keyframes fl-blink { 0%, 92%, 100% { transform: scaleY(1) } 95% { transform: scaleY(0.1) } }
+@keyframes fl-zzz { 0%, 100% { opacity: 0.35; transform: translateY(0) } 50% { opacity: 1; transform: translateY(-3px) } }
+@keyframes fl-belt { from { stroke-dashoffset: 0 } to { stroke-dashoffset: -16 } }
+@keyframes fl-spin { to { transform: rotate(360deg) } }
+@keyframes fl-wave { 0%, 100% { transform: scaleX(1) } 50% { transform: scaleX(0.8) } }
+@media (prefers-reduced-motion: reduce) { .floor-svg, .floor-svg * { animation: none !important; } }
