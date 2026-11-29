@@ -38,6 +38,7 @@ function minutes(m) {
 
 const pct = (x) => (x == null ? "–" : `${Math.round(x * 100)}%`);
 const usd = (x) => (x == null ? "not reported" : `$${x.toFixed(x < 1 ? 4 : 2)}`);
+const dash = (x) => (x == null ? "–" : usd(x));
 
 // Task states: status color + label, never color alone.
 const STATE = {
@@ -184,7 +185,10 @@ async function renderTask(id) {
             ${c.private_output ? `<details><summary class="small muted">Hidden scorer log (only shown here, never to agents)</summary><pre>${esc(c.private_output)}</pre></details>` : ""}</li>`,
         )
         .join("");
-      const cost = a.cost_usd != null ? usd(a.cost_usd) : "cost not reported";
+      const costs = [];
+      if (a.measured_usd != null) costs.push(`${usd(a.measured_usd)} measured`);
+      if (a.cost_usd != null) costs.push(`${usd(a.cost_usd)} reported`);
+      const cost = costs.length ? costs.join(", ") : a.measured_note ? `cost not measured (${a.measured_note})` : "cost not reported";
       return `<div class="panel">
         <div class="panel-head"><b>${esc(a.station)}</b><span class="muted">attempt ${a.n}</span>${badge(a.status, a.status === "passed" ? "good" : a.status === "failed" ? "critical" : "")}
           <span class="muted small">by ${esc(a.agent_name)} · ${a.started_at ? clock(a.started_at) : ""} · ${esc(cost)}</span></div>
@@ -309,7 +313,7 @@ async function renderMetrics() {
     .join("");
   const agentRows = m.agents
     .map((a) => `<tr><td><b>${esc(a.name)}</b></td><td>${esc(a.roles.join(", ") || "human relay")}</td><td class="num">${a.attempts}</td>
-      <td class="num">${a.graded}</td><td class="num">${usd(a.cost_usd)}</td><td>${ago(a.last_seen)} ago</td></tr>`)
+      <td class="num">${a.graded}</td><td class="num">${dash(a.measured_usd)}</td><td class="num">${dash(a.reported_usd)}</td><td>${ago(a.last_seen)} ago</td></tr>`)
     .join("");
 
   view.innerHTML = `
@@ -320,7 +324,8 @@ async function renderMetrics() {
       ${tile("Blocked", st.blocked || 0)}
       ${tile("Done, last 7 days", last(7), `${m.throughput.at(-1).done} today`)}
       ${tile("Human touchpoints", m.human.touchpoints_per_done_task ?? "–", "decisions per done task")}
-      ${tile("Reported cost", usd(m.cost.reported_usd), `${m.cost.unreported_attempts} of ${m.cost.attempts} attempts unreported`)}
+      ${tile("Measured cost", dash(m.cost.measured_usd), `${m.cost.measured_attempts} of ${m.cost.attempts} attempts measured`)}
+      ${tile("Reported cost", dash(m.cost.reported_usd), `${m.cost.attempts_without_cost} of ${m.cost.attempts} attempts have no cost`)}
     </div>
 
     <h2>Stations</h2>
@@ -341,9 +346,9 @@ async function renderMetrics() {
       <tr><td>rejected</td><td class="num">${m.human.approvals.rejected || 0}</td></tr></tbody></table></div>
 
     <h2>Agents</h2>
-    <div class="table-wrap"><table><thead><tr><th>Agent</th><th>Roles</th><th class="num">Attempts</th><th class="num">Checks graded</th><th class="num">Reported cost</th><th>Last seen</th></tr></thead>
-    <tbody>${agentRows || '<tr><td colspan="6" class="muted">No agents yet</td></tr>'}</tbody></table></div>
-    <p class="note">Costs are reported by agents, not measured by tinyfab.</p>`;
+    <div class="table-wrap"><table><thead><tr><th>Agent</th><th>Roles</th><th class="num">Attempts</th><th class="num">Checks graded</th><th class="num">Measured</th><th class="num">Reported</th><th>Last seen</th></tr></thead>
+    <tbody>${agentRows || '<tr><td colspan="7" class="muted">No agents yet</td></tr>'}</tbody></table></div>
+    <p class="note">Measured from the agent's own Claude Code transcript; reported costs come from the agent.</p>`;
 }
 
 // ---------- router + live updates ----------

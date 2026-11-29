@@ -5,6 +5,8 @@ import type { Db } from "../store/db.js";
 import { DECISION_OUTPUT, DECISION_SECTIONS, type Factory, type Station, expandHome, looksLikePath, parseFactory, parsePassRule } from "../factory/schema.js";
 import { runCommand } from "./checks.js";
 import { computeMetrics } from "./metrics.js";
+import { priceUsage } from "./pricing.js";
+import { defaultClaudeDir, isSessionId, readSessionUsage } from "./usage.js";
 
 export type TaskState =
   | "queued"
@@ -66,6 +68,8 @@ export interface EngineOptions {
   /** Where outputs are written. Default: <root>/.tinyfab */
   dataDir?: string;
   now?: () => Date;
+  /** Claude Code's config folder, where session transcripts are read for measured cost. Default: $CLAUDE_CONFIG_DIR or ~/.claude */
+  claudeDir?: string;
 }
 
 /**
@@ -78,6 +82,7 @@ export class Engine {
   private factory: Factory;
   private db: Db;
   private now: () => Date;
+  private claudeDir: string | undefined;
   private listeners = new Set<(e: { id: number; type: string; task_id: number | null }) => void>();
 
   constructor(opts: EngineOptions) {
@@ -86,6 +91,7 @@ export class Engine {
     this.db = opts.db;
     this.dataDir = opts.dataDir ?? join(opts.root, ".tinyfab");
     this.now = opts.now ?? (() => new Date());
+    this.claudeDir = opts.claudeDir;
   }
 
   get definition(): Factory {
@@ -128,16 +134,21 @@ export class Engine {
 
   // ---------- agents ----------
 
-  registerAgent(name: string, roles: string[]): AgentRow {
+  /**
+   * Registers an agent. `clientSession` is a Claude Code session id (a UUID): when given, tinyfab
+   * measures the cost of each attempt from that session's own transcript. It is never returned.
+   */
+  registerAgent(name: string, roles: string[], clientSession?: string): AgentRow {
     const known = new Set(Object.keys(this.factory.roles));
     const unknown = roles.filter((r) => !known.has(r));
     if (unknown.length) throw new EngineError(`Unknown role(s): ${unknown.join(", ")}. Roles in this factory: ${[...known].join(", ") || "(none)"}`);
+    if (clientSession !== undefined && !isSessionId(clientSession)) throw new EngineError("claude_session_id must be a Claude Code session id (a UUID, from $CLAUDE_CODE_SESSION_ID).");
     const id = "a_" + randomBytes(4).toString("hex");
     const at = this.ts();
     this.db
-      .prepare("INSERT INTO agents (id, name, roles_json, connected_at, last_seen) VALUES (?, ?, ?, ?, ?)")
-      .run(id, name, JSON.stringify(roles), at, at);
-    this.event(null, "agent_registered", `agent:${name}`, { agent_id: id, roles });
+      .prepare("INSERT INTO agents (id, name, roles_json, connected_at, last_seen, client_session) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(id, name, JSON.stringify(roles), at, at, clientSession ?? null);
+    this.event(null, "agent_registered", `agent:${name}`, { agent_id: id, roles, measured_cost: clientSession !== undefined });
     return { id, name, roles };
   }
 
@@ -254,6 +265,7 @@ export class Engine {
       attempts: attempts.map((a) => ({
         ...a,
         outputs: a.outputs_index_json ? JSON.parse(String(a.outputs_index_json)) : null,
+        measured_tokens: a.measured_tokens_json ? JSON.parse(String(a.measured_tokens_json)) : null,
         evidence: a.evidence_json ? JSON.parse(String(a.evidence_json)) : null,
         checks: checks.filter((c) => c.attempt_id === a.id),
       })),
@@ -370,6 +382,7 @@ export class Engine {
     this.db
       .prepare("UPDATE attempts SET status = 'submitted', ended_at = ?, outputs_index_json = ?, evidence_json = ?, cost_usd = ?, tokens_in = ?, tokens_out = ? WHERE id = ?")
       .run(this.ts(), JSON.stringify(index), JSON.stringify(evidence), cost.usd ?? null, cost.tokens_in ?? null, cost.tokens_out ?? null, attempt.id);
+    this.measureCost(taskId, attempt.id, agentId);
     this.db
       .prepare("UPDATE tasks SET state = 'checking', claimed_by = NULL, lease_until = NULL, feedback = NULL, updated_at = ? WHERE id = ?")
       .run(this.ts(), taskId);
@@ -572,15 +585,62 @@ export class Engine {
     return join(this.dataDir, "tasks", String(taskId), stationId, String(seq));
   }
 
+  /**
+   * Measures an attempt's cost from the agent's own Claude Code transcript, for the window from
+   * claim to submit. Only for agents that passed their session id. Stores numbers only.
+   */
+  private measureCost(taskId: number, attemptId: number, agentId: string) {
+    const row = this.db
+      .prepare("SELECT a.started_at, a.ended_at, ag.client_session FROM attempts a JOIN agents ag ON ag.id = a.agent_id WHERE a.id = ?")
+      .get(attemptId) as { started_at: string; ended_at: string; client_session: string | null } | undefined;
+    if (!row?.client_session) return;
+    const actor = this.actorOf(agentId);
+    const usage = readSessionUsage(row.client_session, new Date(row.started_at), new Date(row.ended_at), this.claudeDir ?? defaultClaudeDir());
+    if (!usage.ok) {
+      this.db.prepare("UPDATE attempts SET measured_note = ? WHERE id = ?").run(usage.reason, attemptId);
+      this.event(taskId, "cost_not_measured", actor, { attempt_id: attemptId, reason: usage.reason });
+      return;
+    }
+    const tokens = Object.fromEntries(
+      Object.entries(usage.models).map(([m, t]) => [m, { input: t.input, output: t.output, cache_read: t.cache_read, cache_write: t.cache_write_5m + t.cache_write_1h }]),
+    );
+    const priced = priceUsage(usage.models);
+    const notes: string[] = [];
+    if (priced.unpriced.length) notes.push(`no price for model ${priced.unpriced.join(", ")}`);
+    // Another attempt from the same session whose window overlaps this one: tokens may count twice.
+    const overlap = this.db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM attempts a JOIN agents ag ON ag.id = a.agent_id
+         WHERE ag.client_session = ? AND a.id != ? AND a.started_at <= ? AND COALESCE(a.ended_at, ?) >= ?`,
+      )
+      .get(row.client_session, attemptId, row.ended_at, row.ended_at, row.started_at) as { n: number };
+    if (overlap.n) notes.push("another claim from the same session overlapped this one, so some tokens may be counted twice");
+    const usd = priced.usd == null ? null : Math.round(priced.usd * 1_000_000) / 1_000_000;
+    this.db
+      .prepare("UPDATE attempts SET measured_usd = ?, measured_tokens_json = ?, measured_note = ? WHERE id = ?")
+      .run(usd, JSON.stringify(tokens), notes.length ? notes.join("; ") : null, attemptId);
+    const totals = { input: 0, output: 0, cache_read: 0, cache_write: 0 };
+    for (const t of Object.values(tokens)) {
+      totals.input += t.input;
+      totals.output += t.output;
+      totals.cache_read += t.cache_read;
+      totals.cache_write += t.cache_write;
+    }
+    this.event(taskId, "cost_measured", actor, { attempt_id: attemptId, usd, tokens: totals, messages: usage.messages });
+  }
+
   private failAttempt(taskId: number, attemptId: number, station: Station, feedback: string) {
     this.db.prepare("UPDATE attempts SET status = 'failed' WHERE id = ?").run(attemptId);
     this.onFail(taskId, station, feedback);
     const budget = station.limits.budget_usd;
     if (budget === undefined) return;
-    const spent = (this.db.prepare("SELECT COALESCE(SUM(cost_usd), 0) AS s FROM attempts WHERE task_id = ? AND station = ?").get(taskId, station.id) as { s: number }).s;
+    // Measured cost wins over reported cost for the same attempt.
+    const spent = (
+      this.db.prepare("SELECT COALESCE(SUM(COALESCE(measured_usd, cost_usd)), 0) AS s FROM attempts WHERE task_id = ? AND station = ?").get(taskId, station.id) as { s: number }
+    ).s;
     const now = this.task(taskId);
     if (spent > budget && now.station === station.id && now.state === "queued") {
-      this.setState(taskId, "blocked", `Budget of $${budget} at station "${station.id}" exceeded ($${spent.toFixed(2)} reported).`);
+      this.setState(taskId, "blocked", `Budget of $${budget} at station "${station.id}" exceeded ($${spent.toFixed(2)} spent, measured or reported).`);
       this.event(taskId, "task_blocked", "system", { reason: "budget", spent, budget });
     }
   }

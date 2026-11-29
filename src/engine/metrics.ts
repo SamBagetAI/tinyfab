@@ -1,7 +1,10 @@
 import type { Db } from "../store/db.js";
 import type { Factory } from "../factory/schema.js";
 
-/** Factory metrics, computed only from what the store recorded. Costs are agent-reported. */
+/**
+ * Factory metrics, computed only from what the store recorded. Cost comes in two kinds kept apart:
+ * measured (by tinyfab, from the agent's own Claude Code transcript) and reported (by the agent).
+ */
 export function computeMetrics(db: Db, factory: Factory, now = new Date()) {
   const all = <T>(sql: string, ...args: (string | number)[]) => db.prepare(sql).all(...args) as T[];
 
@@ -37,13 +40,14 @@ export function computeMetrics(db: Db, factory: Factory, now = new Date()) {
   }
 
   const attemptStats = new Map(
-    all<{ station: string; submitted: number; passed: number; failed: number; cost: number | null; unreported: number }>(
+    all<{ station: string; submitted: number; passed: number; failed: number; cost: number | null; measured: number | null; unreported: number }>(
       `SELECT station,
               SUM(status IN ('submitted', 'passed', 'failed')) AS submitted,
               SUM(status = 'passed') AS passed,
               SUM(status = 'failed') AS failed,
               SUM(cost_usd) AS cost,
-              SUM(status IN ('submitted', 'passed', 'failed') AND cost_usd IS NULL) AS unreported
+              SUM(measured_usd) AS measured,
+              SUM(status IN ('submitted', 'passed', 'failed') AND cost_usd IS NULL AND measured_usd IS NULL) AS unreported
        FROM attempts GROUP BY station`,
     ).map((r) => [r.station, r]),
   );
@@ -62,6 +66,8 @@ export function computeMetrics(db: Db, factory: Factory, now = new Date()) {
       attempts: a?.submitted ?? 0,
       first_try_pass_rate: firstTryRate(db, s.id),
       cost_usd: a?.cost != null ? round(a.cost, 4) : null,
+      reported_usd: a?.cost != null ? round(a.cost, 4) : null,
+      measured_usd: a?.measured != null ? round(a.measured, 4) : null,
     };
   });
 
@@ -82,19 +88,31 @@ export function computeMetrics(db: Db, factory: Factory, now = new Date()) {
   );
   const approvalsTotal = Object.values(approvals).reduce((a, b) => a + b, 0);
 
-  const agents = all<{ name: string; roles_json: string; last_seen: string; attempts: number; graded: number; cost: number | null }>(
+  const agents = all<{ name: string; roles_json: string; last_seen: string; attempts: number; graded: number; cost: number | null; measured: number | null }>(
     `SELECT ag.name, ag.roles_json, MAX(ag.last_seen) AS last_seen,
             (SELECT COUNT(*) FROM attempts a JOIN agents x ON x.id = a.agent_id WHERE x.name = ag.name AND a.status != 'working') AS attempts,
             (SELECT COUNT(*) FROM checks c JOIN agents x ON x.id = c.run_by WHERE x.name = ag.name AND c.status IN ('passed', 'failed')) AS graded,
-            (SELECT SUM(a.cost_usd) FROM attempts a JOIN agents x ON x.id = a.agent_id WHERE x.name = ag.name) AS cost
+            (SELECT SUM(a.cost_usd) FROM attempts a JOIN agents x ON x.id = a.agent_id WHERE x.name = ag.name) AS cost,
+            (SELECT SUM(a.measured_usd) FROM attempts a JOIN agents x ON x.id = a.agent_id WHERE x.name = ag.name) AS measured
      FROM agents ag GROUP BY ag.name ORDER BY last_seen DESC`,
-  ).map((a) => ({ name: a.name, roles: JSON.parse(a.roles_json) as string[], last_seen: a.last_seen, attempts: a.attempts, graded: a.graded, cost_usd: a.cost == null ? null : round(a.cost, 4) }));
+  ).map((a) => ({
+    name: a.name,
+    roles: JSON.parse(a.roles_json) as string[],
+    last_seen: a.last_seen,
+    attempts: a.attempts,
+    graded: a.graded,
+    cost_usd: a.cost == null ? null : round(a.cost, 4),
+    reported_usd: a.cost == null ? null : round(a.cost, 4),
+    measured_usd: a.measured == null ? null : round(a.measured, 4),
+  }));
 
-  const cost = db.prepare("SELECT SUM(cost_usd) AS total, SUM(cost_usd IS NULL) AS unreported, COUNT(*) AS n FROM attempts WHERE status != 'working'").get() as {
-    total: number | null;
-    unreported: number | null;
-    n: number;
-  };
+  const cost = db
+    .prepare(
+      `SELECT SUM(cost_usd) AS total, SUM(measured_usd) AS measured, SUM(cost_usd IS NULL) AS unreported,
+              SUM(measured_usd IS NOT NULL) AS measured_n, SUM(cost_usd IS NULL AND measured_usd IS NULL) AS neither, COUNT(*) AS n
+       FROM attempts WHERE status != 'working'`,
+    )
+    .get() as { total: number | null; measured: number | null; unreported: number | null; measured_n: number | null; neither: number | null; n: number };
 
   return {
     tasks: { total: tasksTotal, by_state: byState, done },
@@ -103,7 +121,14 @@ export function computeMetrics(db: Db, factory: Factory, now = new Date()) {
     checks,
     failures: { failed_attempts: failedAttempts, tagged: Object.fromEntries(tagged.map((t) => [t.cause, t.n])), untagged: failedAttempts - taggedAttempts },
     human: { approvals, touchpoints_per_done_task: done ? round(approvalsTotal / done, 1) : null },
-    cost: { reported_usd: cost.total == null ? null : round(cost.total, 4), attempts: cost.n, unreported_attempts: cost.unreported ?? 0 },
+    cost: {
+      measured_usd: cost.measured == null ? null : round(cost.measured, 4),
+      reported_usd: cost.total == null ? null : round(cost.total, 4),
+      attempts: cost.n,
+      measured_attempts: cost.measured_n ?? 0,
+      unreported_attempts: cost.unreported ?? 0,
+      attempts_without_cost: cost.neither ?? 0,
+    },
     agents,
   };
 }
