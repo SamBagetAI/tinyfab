@@ -62,6 +62,7 @@ const checkBadge = (status) =>
 
 const EVENT_LABEL = {
   task_created: "Created",
+  follow_up_filed: "Follow-up filed",
   task_entered_station: "Entered station",
   task_approved: "Approved",
   task_rejected: "Rejected",
@@ -94,6 +95,8 @@ function eventDetail(e) {
   if (p.cause) parts.push(`cause ${p.cause}`);
   if (p.reason) parts.push(p.reason);
   if (p.note) parts.push(`“${p.note}”`);
+  if (p.found_in) parts.push(`found while working on #${p.found_in}`);
+  if (e.type === "follow_up_filed" && p.task) parts.push(`#${p.task}`);
   return parts.join(" · ");
 }
 
@@ -146,7 +149,15 @@ async function renderBoard() {
 }
 
 async function renderTask(id) {
-  const { task, gate, attempts, approvals, trace } = await api(`/api/tasks/${id}`);
+  const { task, found_in, follow_ups, gate, attempts, approvals, trace } = await api(`/api/tasks/${id}`);
+  const short = (text, n = 80) => (text.length > n ? text.slice(0, n - 1) + "…" : text);
+  const foundInHtml = found_in
+    ? `<div class="small muted">Found while working on <a href="#/task/${found_in.id}">#${found_in.id}</a>: ${esc(short(found_in.brief))}</div>`
+    : "";
+  const followUpsHtml = (follow_ups || [])
+    .map((f) => `<li><div class="row"><a href="#/task/${f.id}">#${f.id}</a>${stateBadge(f.state)}<span class="muted small">at ${esc(f.station)}</span></div>
+      <div class="small">${esc(short(f.brief, 160))}</div></li>`)
+    .join("");
   const attemptHtml = attempts
     .slice()
     .reverse()
@@ -185,6 +196,7 @@ async function renderTask(id) {
   view.innerHTML = `
     <a href="#/">← Board</a>
     <div class="task-head"><h1>#${task.id}</h1>${stateBadge(task.state)}<span class="muted">at <b>${esc(task.station)}</b> · updated ${ago(task.updated_at)} ago</span></div>
+    ${foundInHtml}
     <div class="brief-box">${esc(task.brief)}</div>
     ${deciding ? decisionCard(gate) : ""}
     ${task.feedback ? `<div class="brief-box feedback"><div class="small muted">Feedback for the next attempt</div><pre>${esc(task.feedback)}</pre></div>` : ""}
@@ -194,6 +206,7 @@ async function renderTask(id) {
         <h2>Attempts</h2>
         ${attemptHtml || '<div class="muted">No attempts yet.</div>'}
         ${approvalsHtml ? `<h2>Human decisions</h2><div class="panel"><ul class="checks">${approvalsHtml}</ul></div>` : ""}
+        ${followUpsHtml ? `<h2>Follow-ups</h2><div class="panel"><ul class="checks">${followUpsHtml}</ul></div>` : ""}
       </div>
       <div>
         <h2>Timeline</h2>

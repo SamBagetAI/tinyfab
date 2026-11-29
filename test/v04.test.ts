@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -164,5 +164,14 @@ describe("dev template", () => {
     expect(run("nope", "true")).toMatchObject({ status: 2, stdout: expect.stringContaining('Branch "nope" not found') });
     expect(run("x;rm -rf /", "true").status).toBe(2);
     expect(git("worktree", "list").toString().trim().split("\n")).toHaveLength(1); // cleaned up
+  });
+});
+
+describe("station instructions", () => {
+  it("tell agents in every template and in dogfood to file found work with found_in", () => {
+    const dirs = [...readdirSync(TEMPLATES).map((t) => join(TEMPLATES, t, "stations")), join(TEMPLATES, "..", "dogfood", "stations")];
+    const files = dirs.flatMap((d) => readdirSync(d).filter((f) => f.endsWith(".md")).map((f) => join(d, f)));
+    expect(files.length).toBeGreaterThanOrEqual(8);
+    for (const f of files) expect(readFileSync(f, "utf8"), f).toContain("found_in");
   });
 });

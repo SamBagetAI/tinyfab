@@ -117,8 +117,16 @@ Agents start with `agent_register` (a name and the roles it works). Human action
 | `task_approve`, `task_reject`, `task_unblock`, `factory_update` | human actions |
 
 A claim returns the brief, the station instructions, the guides, the outputs of earlier stations
-(`upstream`, e.g. the approved plan), your notes (`human_notes`) and the feedback from earlier
-attempts.
+(`upstream`, e.g. the approved plan), your notes (`human_notes`), the feedback from earlier
+attempts and `new_work`, a one-line reminder of how to file work found along the way.
+
+### Work found along the way
+
+An agent that finds work outside its task files it instead of doing it or forgetting it:
+`task_create` with `found_in` set to the id of the task it was working on. The new task starts at
+the first station, so it waits for your approval like any other (`found_in` with a later station is
+refused). Its Task page shows "Found while working on #N", the parent lists its follow-ups, and the
+parent's timeline gets a `follow_up_filed` event. Every template's station instructions say so.
 
 ## The UI
 

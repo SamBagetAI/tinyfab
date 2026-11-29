@@ -1,7 +1,10 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { Engine, EngineError } from "../src/engine/engine.js";
+import { openDb } from "../src/store/db.js";
 import { makeEngine, tempProject } from "./helpers.js";
 
 const LONG = "x".repeat(1400);
@@ -195,5 +198,63 @@ describe("engine: content factory end to end", () => {
 
     e.release(w1.id, t.id, "switching");
     expect(e.claim(w2.id, "writer")!.attempt.n).toBe(1);
+  });
+});
+
+describe("engine: work found along the way", () => {
+  it("links a found task to its parent, writes both events and starts at the first station", () => {
+    const e = makeEngine(tempProject());
+    const parent = e.createTask("x", "parent brief", "draft");
+    const plain = e.createTask("x", "plain brief");
+    const child = e.createTask("agent:w", "Found while working on task 1: fix the footer", undefined, 0, parent.id);
+
+    expect(child.found_in).toBe(parent.id);
+    expect(child.station).toBe(plain.station);
+    expect(child.state).toBe(plain.state); // the first station is a human gate here: it waits for approval
+    const created = e.trace(child.id).find((ev) => ev.type === "task_created")!;
+    expect(created.payload.found_in).toBe(parent.id);
+    const filed = e.trace(parent.id).find((ev) => ev.type === "follow_up_filed")!;
+    expect(filed.payload).toEqual({ task: child.id, brief: child.brief });
+    expect(filed.actor).toBe("agent:w");
+
+    const p = e.getTask(parent.id);
+    expect(p.found_in).toBeNull();
+    expect(p.follow_ups.map((f) => f.id)).toEqual([child.id]);
+    const c = e.taskView(child.id);
+    expect(c.found_in).toEqual({ id: parent.id, brief: "parent brief", state: parent.state });
+    expect(c.follow_ups).toEqual([]);
+  });
+
+  it("refuses an unknown parent or a later station, and writes nothing", () => {
+    const e = makeEngine(tempProject());
+    const parent = e.createTask("x", "parent", "draft");
+    const count = () => (e.recentEvents(1000) as unknown[]).length;
+    const before = count();
+    expect(() => e.createTask("x", "found", undefined, 0, 999)).toThrow(EngineError);
+    expect(() => e.createTask("x", "found", "draft", 0, parent.id)).toThrow(/first station/);
+    expect(e.listTasks().map((t) => t.id)).toEqual([parent.id]);
+    expect(count()).toBe(before);
+  });
+
+  it("tells claiming agents how to file found work", () => {
+    const e = makeEngine(tempProject());
+    const w = e.registerAgent("w", ["writer"]);
+    const t = e.createTask("x", "brief", "draft");
+    expect(e.claim(w.id, "writer")!.new_work).toContain(`found_in: ${t.id}`);
+  });
+
+  it("adds the found_in column to a database made before it existed", () => {
+    const file = join(mkdtempSync(join(tmpdir(), "tinyfab-old-")), "old.db");
+    const old = new DatabaseSync(file);
+    old.exec(`CREATE TABLE tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, brief TEXT NOT NULL, station TEXT NOT NULL, state TEXT NOT NULL,
+      priority INTEGER NOT NULL DEFAULT 0, station_attempts INTEGER NOT NULL DEFAULT 0, claimed_by TEXT, lease_until TEXT, feedback TEXT,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`);
+    old.exec("INSERT INTO tasks (brief, station, state, created_at, updated_at) VALUES ('old', 'draft', 'queued', 'a', 'a')");
+    old.close();
+    const db = openDb(file);
+    const cols = (db.prepare("PRAGMA table_info(tasks)").all() as { name: string }[]).map((c) => c.name);
+    expect(cols).toContain("found_in");
+    expect(db.prepare("SELECT found_in FROM tasks WHERE id = 1").get()).toEqual({ found_in: null });
+    db.close();
   });
 });

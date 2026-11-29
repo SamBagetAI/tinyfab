@@ -79,14 +79,21 @@ export function createSessionServer(engine: Engine): McpServer {
   server.registerTool(
     "task_create",
     {
-      description: "Adds a task to the factory. Default station is the first one. A human-only first station (gate: human) waits for task_approve.",
+      description:
+        "Adds a task to the factory. Default station is the first one. A human-only first station (gate: human) waits for task_approve. Found work outside your task? File it here with found_in set to the task you were working on, instead of doing it there.",
       inputSchema: {
         brief: z.string().min(1).describe("What should be produced, for whom, and why"),
         station: z.string().optional(),
         priority: z.number().int().default(0),
+        found_in: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe("Id of the task you were working on when you found this work. The new task starts at the first station."),
       },
     },
-    ({ brief, station, priority }) => run(() => engine.createTask(actor(), brief, station, priority)),
+    ({ brief, station, priority, found_in }) => run(() => engine.createTask(actor(), brief, station, priority, found_in)),
   );
 
   server.registerTool(
