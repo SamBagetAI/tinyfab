@@ -1,22 +1,46 @@
 # AGENTS.md
 
-Map for agents working on tinyfab. Keep this file short; details live in the linked files.
+## Working on tinyfab
 
-- What and why: [SPEC.md](SPEC.md) (design, MCP tools, roadmap). [README.md](README.md) (user view).
-- Code:
-  - `src/factory/schema.ts`: factory.yaml schema and validation rules.
-  - `src/engine/engine.ts`: task lifecycle, checks, approvals, events. All state changes go through here.
-  - `src/mcp/server.ts`: MCP tools (one server per session).
-  - `src/engine/metrics.ts`: metrics computed from the store.
-  - `src/http.ts`: local HTTP server (/mcp, read-only /api, /api/stream SSE, UI files).
-  - `ui/`: the read-only UI (plain HTML, CSS, JS; no build step).
-  - `src/main.ts`: CLI (init, serve, validate, mcp-config).
-  - `templates/`: starter factories copied by `tinyfab init` (content, dev, blank).
-  - `dogfood/`: the factory this repo runs on itself (dev template).
-- Tests: `npm test` (vitest). `test/mcp.test.ts` runs real MCP clients end to end; `test/ui.test.ts` covers the API and live stream.
-- Rules:
-  - Every state change writes an event; the UI and metrics read only events.
-  - tinyfab never runs agents and never acts outside the project folder.
-  - A judge check never runs on its own work; holdout files and scorer logs are never returned over MCP.
-  - Human actions (approve, reject, unblock, factory_update) stay on "ask" in agents.
-  - Writing style for docs and messages: plain words, no em-dash.
+- Everything in the repository is in English, in plain words: code, comments, messages, docs. No
+  em-dash anywhere.
+- tinyfab never runs agents and never acts outside the project folder: no publishing, sending,
+  merging, pushing or deploying. Its last state is "done", which means ready for a person.
+- Every state change goes through `src/engine/engine.ts` and writes an event. The UI and the metrics
+  read only what the store recorded.
+- Human actions (`task_approve`, `task_reject`, `task_unblock`, `factory_update`) are marked as such
+  and stay on "ask" in agents. Never add a path that does them automatically.
+- A judge check never runs on work from its own session or from an agent with the same name.
+  Holdout files and scorer logs are never returned over MCP.
+- The UI and the JSON API are read-only and answer only this machine.
+- A change comes with tests (`npm test`) and with `docs/guide.md` brought up to date. The README stays
+  short; the design is in `docs/spec.md`.
+
+## Where things live
+
+- `src/factory/schema.ts`: the `factory.yaml` schema and its validation rules.
+- `src/engine/engine.ts`: task lifecycle, checks, judges, gates, decision cards, events.
+  `src/engine/metrics.ts`: metrics from the store. `src/engine/checks.ts`: running commands.
+- `src/mcp/server.ts`: the MCP tools, one server per session.
+- `src/http.ts`: the local server (`/mcp`, the read-only `/api`, the `/api/stream` events, the UI).
+- `src/main.ts`: the CLI. `src/status.ts`: the status text shared by the CLI and `/status.txt`.
+- `ui/`: the read-only UI, plain HTML, CSS and JS with no build step.
+- `templates/`: starter factories for `tinyfab init` (content, dev, blank).
+- `dogfood/`: the factory this repo runs on itself (the dev template).
+- `test/`: vitest. `test/mcp.test.ts` runs real MCP clients end to end.
+- `scripts/`: `demo.mjs` (made-up tasks), `record.mjs` (README pictures), `mcp-call.mjs` (call tools
+  from a shell).
+
+## graphify: a map of the code
+
+If `graphify-out/graph.json` exists (made with [graphify](https://github.com/Graphify-Labs/graphify),
+see CONTRIBUTING.md), use it before searching or reading files:
+
+- `graphify query "<question>"` to find where something lives, before the first grep or file read.
+  Put this rule in the prompt of every subagent that explores the code.
+- `graphify explain "<path>::<name>()"` for what a function calls and what calls it, before
+  changing it. `graphify path "<A>" "<B>"` for how two things connect.
+- Read whole files only for the lines the graph pointed to.
+- After changing code, run `npm run graph` (it uses no model and takes seconds).
+
+`graphify-out/` is ignored by git: each person builds their own.

@@ -1,0 +1,23 @@
+name: Bug
+description: Something in tinyfab is wrong or broken
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead. A screenshot helps.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: tinyfab (`tinyfab --version`), Node (`node --version`) and your agent (for example `claude --version`).
+    validations:
+      required: true
+  - type: textarea
+    id: factory
+    attributes:
+      label: Factory and trace
+      description: The relevant part of your `factory.yaml` and, if it is about a task, its trace (`trace_get` or the Task page). Check them for anything private first.
+      render: text

@@ -1,58 +1,62 @@
-# tinyfab
+<p align="center"><img src="docs/ant.svg" width="200" alt="tinyfab's ant, in a hard hat, carrying a checked box along a conveyor belt"></p>
 
-Run your own factory. You define the work, the stations and the checks in one file. Your agents (Claude Code, Codex, any MCP client) plug in over MCP, take tasks and report back. tinyfab keeps the line moving, runs the checks and records everything.
+<h1 align="center">tinyfab</h1>
 
-tinyfab never runs agents and never publishes, sends, merges or deploys. Its last state is "ready"; a human takes it from there.
+<p align="center">Run your own factory: your work, your agents over MCP, your gates.</p>
 
-> Status: 0.4 (early). See [SPEC.md](SPEC.md) for the full design and roadmap.
+<p align="center">
+  <a href="https://github.com/SamBagetAI/tinyfab/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/SamBagetAI/tinyfab/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-1a3ad8"></a>
+  <img alt="Claude Code" src="https://img.shields.io/badge/for-Claude%20Code-d97757?logo=claude&logoColor=white">
+  <a href="docs/guide.md#mcp-tools"><img alt="MCP" src="https://img.shields.io/badge/MCP-18%20tools-black"></a>
+  <img alt="Node" src="https://img.shields.io/badge/node-%E2%89%A522.13-5fa04e?logo=nodedotjs&logoColor=white">
+  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&logoColor=white">
+  <img alt="SQLite" src="https://img.shields.io/badge/SQLite-local-336791?logo=sqlite&logoColor=white">
+</p>
 
-## Quick start
+![tinyfab in use: the board, a task waiting for you with its decision card, the metrics and the factory](docs/tour.gif)
+
+You write down how a piece of work gets done: the steps, who does each one, what proves it is good.
+Your agents (Claude Code, Codex, any MCP client) connect, take tasks and hand back their work.
+tinyfab runs the checks, sends failures back with feedback, and stops at your gates.
+
+- **Any kind of work.** Posts and emails, code, research: you define the stations in one file.
+- **The builder never grades itself.** Scripts, judge agents with your rubric, and hidden tests the
+  agents cannot see.
+- **One card at each gate.** What changes, your conditions, the checks, the risk, a recommendation.
+  The details fold away.
+- **Nothing leaves without you.** tinyfab never publishes, sends, merges or deploys.
+- **Everything is traced.** Every attempt, check and decision, with costs, in a live read-only UI.
+
+## Try it
 
 ```bash
-npx tinyfab init --template content   # posts and emails: length script, claims and voice judges
-# or: --template dev (issue -> plan -> tested, reviewed branch) or --template blank
-npx tinyfab serve                     # MCP at /mcp, UI at http://127.0.0.1:4317/
-npx tinyfab mcp-config                # how to connect Claude Code (or: mcp-config codex)
-npx tinyfab status                    # task counts per station, server running or not
+npm install -g github:SamBagetAI/tinyfab
+tinyfab init --template content   # or: dev (issue to tested branch), blank
+tinyfab serve                     # MCP at /mcp, UI at http://127.0.0.1:4317
+tinyfab mcp-config                # how to connect Claude Code (or: mcp-config codex)
 ```
 
-Then run one agent session per role:
+Needs Node 22.13 or later. Everything stays in the project folder, in `.tinyfab/`.
 
-- writer: "register as writer-1 with role writer, claim a task and do it"
-- reviewer: "register as reviewer-1 with role reviewer, claim checks and grade them"
-- you: "register as me, create a task: LinkedIn post about X", and later "approve task 1"
-
-## How it works
-
-- **Stations**: each step of the line has one role, instructions, required outputs and checks.
-- **Tasks** move station to station: `queued` → `working` → `checking` → next station, `awaiting_approval`, retry with feedback, or `blocked`.
-- **Checks** decide when work is done, cheapest first:
-  - `command`: any script; exit 0 = pass.
-  - `judge`: another agent grades the outputs against your rubric (`check_claim`, `check_report`). It is never given work it produced, even under a new session with the same name.
-  - `holdout`: a scorer with files outside the project folder. Agents only see its score and one-line summary, never its log or files, so they cannot tune their work to the hidden cases.
-- **Human gates** (`gate: human`) wait for `task_approve` / `task_reject`, relayed by your agent. Keep those tools on "ask every time" so each approval is your click.
-- **Decision cards**: a station with `decision_card: true` must hand you a short card with its work: what changes, your conditions (met or not), risk, recommendation. A submit without all four parts is refused. At the gate, the UI and `task_get` show the card first, with the short work (the post, the verdict), the check results and change size measured by tinyfab, and fold everything else away.
-- **Changing the factory**: edit `factory.yaml` and the running server reloads it (an invalid edit is refused and the running version kept), or ask your agent to call `factory_update`, which is a human action like approvals. Every version is recorded.
-- **Everything is traced**: outputs are plain files in `.tinyfab/tasks/`, every change is an event (`trace_get`).
-- **Read-only UI** at `http://127.0.0.1:4317/`, live over Server-Sent Events: a board per station (what needs you, what is blocked), each task's attempts, outputs, check grades and timeline, the factory graph, and metrics (time per station, first-try pass rate, check pass rates, failures by root cause, human touchpoints, reported cost). It has no buttons: work and approvals go through MCP.
+| You | Your agent | tinyfab |
+|---|---|---|
+| "Create a task: a post about X" | `task_create` | Waits for you to approve the brief. |
+| "Approve task 1" | `task_approve` (you click Allow) | Queues it for a writer. |
+| nothing | `task_claim`, `task_submit` | Runs the checks; a fail goes back with feedback. |
+| Open the UI | nothing | Shows the decision card for each task that needs you. |
+| `tinyfab status` | nothing | Prints the board in the terminal. |
 
 ## tinyfab builds tinyfab
 
-`dogfood/` holds the factory this repo uses on itself (the `dev` template): plan (you approve) → build on a branch (typecheck and tests in a clean checkout of the branch, then a reviewer agent) → merge-ready (you merge). Run it with `npx tinyfab serve --dir dogfood`.
+[dogfood/](dogfood) is the factory this repo runs on itself: a planner writes the plan, you approve
+it, a builder works on a branch, typecheck and tests run on a clean checkout of that branch, a
+reviewer agent grades the diff, a tester agent uses the change, and you merge.
 
-## Principles built in
+## More
 
-- The builder never grades itself.
-- Narrow stations, explicit transitions.
-- Every failure can be tagged with its root cause: `spec`, `harness`, `agent`, `other`.
-- Humans own the brief and the gates; agents do the rest.
+- [Guide](docs/guide.md): the factory file, checks, gates and decision cards, the MCP tools, the UI.
+- [Design](docs/spec.md): what tinyfab is for, its principles, and what is not built yet.
+- [Contributing](CONTRIBUTING.md) and [security](SECURITY.md).
 
-## Develop
-
-```bash
-npm install
-npm test
-npm run build
-```
-
-Requires Node 22.13+ (uses the built-in `node:sqlite`). MIT licensed.
+MIT license.

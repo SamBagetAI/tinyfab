@@ -1,7 +1,7 @@
 {
   "name": "tinyfab",
   "version": "0.4.0",
-  "description": "Run your own factory: define the work, plug in your agents over MCP, watch status, traces and costs.",
+  "description": "Run your own factory: define the work, plug in your agents over MCP, approve at the gates, watch status, traces and costs.",
   "license": "MIT",
   "type": "module",
   "bin": {
@@ -21,14 +21,23 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "dev": "tsc -p tsconfig.json --watch"
+    "dev": "tsc -p tsconfig.json --watch",
+    "prepare": "tsc -p tsconfig.json",
+    "graph": "graphify update .",
+    "record": "npm run build && node scripts/record.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/SamBagetAI/tinyfab"
   },
   "keywords": [
     "mcp",
-    "agents",
+    "ai-agents",
+    "agent-workflow",
     "software-factory",
-    "workflow",
-    "ai"
+    "claude",
+    "claude-code",
+    "developer-tools"
   ],
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -37,6 +46,9 @@
   },
   "devDependencies": {
     "@types/node": "^22.20.7",
+    "gifenc": "^1.0.3",
+    "playwright-core": "^1.65.1",
+    "pngjs": "^7.0.0",
     "typescript": "5.9",
     "vitest": "^5.1.2"
   }

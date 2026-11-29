@@ -1,0 +1,141 @@
+# tinyfab guide
+
+Everything the [README](../README.md) leaves out: the factory file, checks, gates and decision cards,
+the MCP tools, the UI, and how to work on the code. The design and its reasons are in
+[spec.md](spec.md).
+
+## On your machine
+
+Needs Node 22.13 or later (tinyfab uses Node's built-in SQLite).
+
+```bash
+npm install -g github:SamBagetAI/tinyfab   # not on npm yet
+tinyfab init --template content            # factory.yaml, guides, rubrics, a check script
+tinyfab serve                              # MCP at http://127.0.0.1:4317/mcp, UI at /
+```
+
+| Command | What it does |
+|---|---|
+| `tinyfab init [--template content\|dev\|blank]` | Writes the starter files; never overwrites one that exists. |
+| `tinyfab serve [--port 4317]` | Runs the MCP server and the UI, for this machine only. |
+| `tinyfab validate` | Checks `factory.yaml` and says what is wrong in plain words. |
+| `tinyfab status` | Prints the board. Reads only: safe next to a running server. |
+| `tinyfab mcp-config [claude\|codex]` | Prints how to connect an agent and keep human actions on "ask". |
+
+All commands take `--dir <folder>`. Everything tinyfab keeps lives in that folder: the database in
+`.tinyfab/tinyfab.db` and every output as a plain file in `.tinyfab/tasks/<task>/<station>/<n>/`.
+
+## Templates
+
+- **content**: brief (you) → draft (writer; length script, claims judge, voice judge) → approve
+  (you) → done, which means ready to publish. You publish.
+- **dev**: plan (planner; you approve) → build (builder, on its own branch; typecheck and tests run
+  on a clean checkout of the branch, then a reviewer judge) → test (a separate tester uses the
+  change) → merge-ready (you merge).
+- **blank**: one agent station and one human review, to start from.
+
+## The factory file
+
+`factory.yaml` sits at the root of the project and is versioned with it. Edit it while the server
+runs: it reloads, and an invalid edit is refused with the reason while the running version stays.
+Every version is kept (Factory page in the UI).
+
+```yaml
+version: 1
+name: content
+guides:                       # files every agent of a role reads first
+  - path: guides/voice.md
+roles:
+  writer: { description: Drafts posts }
+  reviewer: { description: Grades drafts }
+stations:
+  - id: brief
+    gate: human               # a human-only step: waits for your approval
+  - id: draft
+    role: writer              # who may claim work here
+    instructions: stations/draft.md
+    outputs:
+      - { name: text, kind: text }
+    checks:                   # all must pass, in order, cheapest first
+      - { type: command, name: length, run: "node checks/length.mjs --max 1300" }
+      - { type: judge, name: claims, role: reviewer, rubric: rubrics/claims.md, pass: "score >= 4" }
+    on_fail: { retry: 2, then: block }   # or: then: <station> to send it back
+    decision_card: true       # the writer also writes the card you read at the next gate
+    limits: { max_output_chars: 60000, lease_minutes: 30, budget_usd: 2 }
+  - id: approve
+    gate: human
+    next: done
+```
+
+## Checks
+
+| Type | Run by | Passes when | Agents see |
+|---|---|---|---|
+| `command` | tinyfab, in the project folder | the command exits 0 | its output |
+| `judge` | another agent with the given role, never the one that did the work | its score meets `pass` | the judge's comments |
+| `holdout` | tinyfab, with files outside the project | the scorer prints `{"pass": true}` | only the score and a one-line summary |
+
+Commands get each output as a file path in `TINYFAB_OUTPUT_<NAME>`, and holdout scorers get their
+files in `TINYFAB_HOLDOUT_DIR`. In the dev template, `checks/in-branch.sh <command>` runs the command
+on a clean temporary checkout of the submitted branch.
+
+A failed check sends the task back with the check's output as feedback, up to `retry` times, then
+blocks it or sends it to another station. Tag what went wrong with `failure_tag` (`spec`, `harness`,
+`agent` or `other`) and the Metrics page shows where the factory needs work.
+
+## Gates and decision cards
+
+A human gate waits for `task_approve` or `task_reject`, which your agent relays when you say so.
+Keep those tools, `task_unblock` and `factory_update` on "ask every time" in your agent, so every
+human action is your click (`tinyfab mcp-config` prints the settings).
+
+A station with `decision_card: true` must hand in a short card with its work, or the submit is
+refused:
+
+```markdown
+## What changes
+## Your conditions      each note you left, met or not met, with the proof
+## Risk
+## Recommendation
+```
+
+At the gate, the UI and `task_get` show the card first, with the short outputs (the post itself),
+the check results and the size of the change measured by tinyfab, and fold the rest away. Notes you
+leave when approving reach the next agents as `human_notes`, and they win over the plan.
+
+## MCP tools
+
+Agents start with `agent_register` (a name and the roles it works). Human actions are marked.
+
+| Tool | For |
+|---|---|
+| `agent_register`, `factory_describe` | joining and reading the factory |
+| `task_create`, `task_list`, `task_get`, `trace_get`, `task_cancel` | tasks |
+| `task_claim`, `task_heartbeat`, `task_release`, `task_submit` | doing the work at a station |
+| `check_claim`, `check_report` | judging someone else's work |
+| `failure_tag` | saying why an attempt failed |
+| `task_approve`, `task_reject`, `task_unblock`, `factory_update` | human actions |
+
+A claim returns the brief, the station instructions, the guides, the outputs of earlier stations
+(`upstream`, e.g. the approved plan), your notes (`human_notes`) and the feedback from earlier
+attempts.
+
+## The UI
+
+`http://127.0.0.1:4317/`, read-only and live. **Board**: a column per station, what needs you and
+what is blocked, each waiting task's recommendation. **Task**: the decision card, then every
+attempt, output, check grade and the timeline. **Factory**: the stations, checks, roles and versions.
+**Metrics**: time per station, first-try pass rate, check pass rates, failures by root cause, human
+touchpoints, and costs as the agents report them.
+
+## Develop
+
+```bash
+npm install          # also builds dist/
+npm test             # the whole suite, a few seconds, no network, no model
+npm run typecheck
+node scripts/demo.mjs /tmp/tf-demo && node dist/cli.js serve --dir /tmp/tf-demo   # made-up tasks
+npm run record       # re-records docs/tour.gif and docs/social-preview.png (needs Google Chrome)
+```
+
+Where the code lives is in [AGENTS.md](../AGENTS.md).

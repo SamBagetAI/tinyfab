@@ -6,7 +6,7 @@ description: Turns an issue into a small plan, then a reviewed branch tested by 
 
 guides:
   - path: ../AGENTS.md
-  - path: ../SPEC.md
+  - path: ../docs/spec.md
     for: [planner, reviewer]
 
 roles:

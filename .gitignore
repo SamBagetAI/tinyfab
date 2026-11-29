@@ -1,5 +1,9 @@
 node_modules/
 dist/
 .tinyfab/tinyfab.db*
-*.log
 playground/
+graphify-out/
+.DS_Store
+*.log
+.claude/worktrees/
+.claude/settings.local.json
