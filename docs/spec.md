@@ -33,6 +33,7 @@ Status: 0.1 to 0.4 implemented (2026-11-29); `human` checks and team mode are no
 | Every failure improves the factory | Failed checks require a root-cause tag: `spec`, `harness`, `agent`, `other` |
 | Everything is traceable | Append-only event log per task; the UI is built only from it |
 | Small batches | Optional per-station limits on output size and attempts |
+| CI before the human gate | A command check can wait for CI on the pushed branch; tinyfab reads CI results, never pushes, triggers runs or merges |
 
 ## 3. Concepts
 
@@ -223,6 +224,16 @@ stations:
       - { type: judge, name: review, role: reviewer, rubric: rubrics/review.md, pass: "score >= 4" }
     limits: { max_output_chars: 40000 }   # keeps PRs small
     on_fail: { retry: 3, then: plan }
+
+  - id: test
+    role: tester
+    instructions: stations/test.md
+    outputs: [{ name: verdict, kind: text }, { name: report, kind: text }]
+    checks:
+      - { type: command, name: verdict, run: "node checks/verdict.mjs" }
+      # Reads GitHub Actions on the commit the builder pushed (TINYFAB_UPSTREAM_BUILD_BRANCH).
+      - { type: command, name: ci, run: "sh checks/ci.sh", timeout_s: 1200 }
+    on_fail: { retry: 0, then: build }
 
   - id: merge-ready
     gate: human                           # human merges; tinyfab never does

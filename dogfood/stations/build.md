@@ -5,7 +5,7 @@ Implement the approved plan (in `upstream`, from the plan station) on a new loca
 1. Create a branch from the main branch, for example `tinyfab/task-<id>-<slug>`. Never commit to the main branch.
 2. Make the change and its tests. Keep it to the plan; note anything you had to change.
 3. Run the project's checks yourself before submitting.
-4. Commit on your branch. Do not push, merge or open a pull request.
+4. Commit on your branch, then push it: `git push -u origin <branch>`. Push only your own branch, never the main branch, and push again after every rework. Do not merge or open a pull request. The test station waits for CI on the exact commit you pushed.
 5. Output:
    - `branch`: the branch name only.
    - `summary`: what changed and why, and anything that differs from the plan.

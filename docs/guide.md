@@ -31,7 +31,10 @@ All commands take `--dir <folder>`. Everything tinyfab keeps lives in that folde
   (you) → done, which means ready to publish. You publish.
 - **dev**: plan (planner; you approve) → build (builder, on its own branch; typecheck and tests run
   on a clean checkout of the branch, then a reviewer judge) → test (a separate tester uses the
-  change) → merge-ready (you merge).
+  change) → merge-ready (you merge). If your project runs GitHub Actions, turn on the `ci` check at
+  the test station (commented out in `factory.yaml`): builders then push their own branch and the
+  task reaches merge-ready only once CI passed on that exact commit, with the result on the card.
+  tinyfab's own dogfood factory has it on.
 - **blank**: one agent station and one human review, to start from.
 
 ## The factory file
@@ -75,14 +78,25 @@ stations:
 | `judge` | another agent with the given role, never the one that did the work | its score meets `pass` | the judge's comments |
 | `holdout` | tinyfab, with files outside the project | the scorer prints `{"pass": true}` | only the score and a one-line summary |
 
-Commands get each output as a file path in `TINYFAB_OUTPUT_<NAME>`, and holdout scorers get their
-files in `TINYFAB_HOLDOUT_DIR`. Optional outputs the agent did not send get a path too: a command
+Commands get each output as a file path in `TINYFAB_OUTPUT_<NAME>`, and the outputs of earlier
+stations (the latest passed attempt at each) in `TINYFAB_UPSTREAM_<STATION>_<NAME>`, for example
+`TINYFAB_UPSTREAM_BUILD_BRANCH` at the test station. Names are upper case with `-` turned into `_`.
+Holdout scorers get their files in `TINYFAB_HOLDOUT_DIR`. Optional outputs the agent did not send get a path too: a command
 check that passes may write one, and tinyfab stores what it wrote as that output (replacing what the
 agent sent, if anything) and records an `output_written` event. In the dev template,
 `checks/in-branch.sh <command>` runs the command on a clean temporary checkout of the submitted
 branch, and the first check, `checks/diff.sh main`, writes `git diff main...<branch>` as the `diff`
 output, so builders do not paste it. It fails on an empty diff or one over 60000 chars
 (`--max-chars N` to change it).
+
+`checks/ci.sh` (dev template) waits for GitHub Actions on the build branch. It fails if
+`origin/<branch>` is missing or not at the local commit ("push your branch"), then polls
+`gh run list` for runs on that exact commit and passes once all of them succeeded. A failed run
+fails the check with the run link and the tail of the failed steps' log, which goes back to the
+builder. It needs `gh` installed and signed in, and a workflow that runs on push to any branch.
+`TINYFAB_CI_TIMEOUT_S` (default 1100) and `TINYFAB_CI_INTERVAL_S` (default 20) tune the wait; keep
+`timeout_s` on the check above the timeout. tinyfab only reads CI: it never pushes, starts runs or
+merges.
 
 A failed check sends the task back with the check's output as feedback, up to `retry` times, then
 blocks it or sends it to another station. Tag what went wrong with `failure_tag` (`spec`, `harness`,

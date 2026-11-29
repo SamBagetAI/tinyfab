@@ -1,9 +1,9 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { FactoryError, parseFactory } from "../src/factory/schema.js";
+import { FactoryError, loadFactory, parseFactory } from "../src/factory/schema.js";
 import { makeEngine, tempProject, TEMPLATES } from "./helpers.js";
 
 const SECRET = "EXPECTED-ANSWER-42";
@@ -211,6 +211,113 @@ describe("diff.sh", () => {
       expect(build.outputs.find((o) => o.name === "diff")!.required).toBe(false);
       expect(readFileSync(join(dir, "stations/build.md"), "utf8")).toContain("Do not send a diff");
     }
+  });
+});
+
+describe("ci.sh: CI must pass on the pushed commit", () => {
+  const sh = (cmd: string) => execFileSync("sh", ["-c", cmd], { encoding: "utf8" }).trim();
+
+  /** A repo with a bare origin, a pushed branch and a bin folder holding git, node and (optionally) a fake gh. */
+  function setup() {
+    const base = mkdtempSync(join(tmpdir(), "tinyfab-ci-"));
+    const origin = join(base, "origin.git");
+    const repo = join(base, "repo");
+    const bin = join(base, "bin");
+    mkdirSync(bin);
+    symlinkSync(sh("command -v git"), join(bin, "git"));
+    symlinkSync(process.execPath, join(bin, "node"));
+    execFileSync("git", ["init", "-q", "--bare", origin]);
+    execFileSync("git", ["init", "-q", "-b", "main", repo]);
+    const git = (...args: string[]) => execFileSync("git", ["-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", ...args], { encoding: "utf8" }).trim();
+    git("remote", "add", "origin", origin);
+    git("commit", "-q", "--allow-empty", "-m", "init");
+    git("checkout", "-q", "-b", "feature");
+    git("commit", "-q", "--allow-empty", "-m", "work");
+    git("push", "-q", "origin", "feature");
+    const sha = git("rev-parse", "HEAD");
+    const branchFile = join(base, "branch.txt");
+    writeFileSync(branchFile, "feature\n");
+    const runsFile = join(base, "runs.json");
+    const fakeGh = () => {
+      writeFileSync(
+        join(bin, "gh"),
+        `#!/bin/sh
+case "$1 $2" in
+  "auth status") exit "\${FAKE_GH_AUTH:-0}" ;;
+  "run list") cat "${runsFile}" ;;
+  "run view") echo "npm test: 1 failed (engine.test.ts)" ;;
+esac
+`,
+      );
+      chmodSync(join(bin, "gh"), 0o755);
+    };
+    const run = (runs: object[] | null, env: Record<string, string> = {}) => {
+      if (runs) writeFileSync(runsFile, JSON.stringify(runs));
+      return spawnSync("sh", [join(TEMPLATES, "dev/checks/ci.sh")], {
+        cwd: repo,
+        env: { PATH: `${bin}:/usr/bin:/bin`, HOME: base, TINYFAB_UPSTREAM_BUILD_BRANCH: branchFile, TINYFAB_CI_INTERVAL_S: "1", TINYFAB_CI_TIMEOUT_S: "1", ...env },
+        encoding: "utf8",
+      });
+    };
+    return { git, sha, run, fakeGh, branchFile };
+  }
+  const ok = (sha: string, id = 1) => ({ headSha: sha, status: "completed", conclusion: "success", databaseId: id, url: `https://ci/runs/${id}` });
+
+  it("passes when every run on the pushed commit succeeded, ignoring runs on older commits", () => {
+    const { sha, run, fakeGh } = setup();
+    fakeGh();
+    const r = run([ok(sha, 1), ok(sha, 2), { ...ok("0".repeat(40), 3), conclusion: "failure" }]);
+    expect(r.stdout).toContain("CI passed on feature");
+    expect(r.stdout).toContain("https://ci/runs/2");
+    expect(r.stdout).not.toContain("runs/3");
+    expect(r.status).toBe(0);
+  });
+
+  it("fails with the run link and the failed log on a failed run", () => {
+    const { sha, run, fakeGh } = setup();
+    fakeGh();
+    const r = run([ok(sha, 1), { ...ok(sha, 2), conclusion: "failure" }]);
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("CI failed on feature");
+    expect(r.stdout).toContain("failure https://ci/runs/2");
+    expect(r.stdout).not.toContain("runs/1");
+    expect(r.stdout).toContain("npm test: 1 failed (engine.test.ts)");
+  });
+
+  it("fails while runs are pending or missing at the timeout", () => {
+    const { sha, run, fakeGh } = setup();
+    fakeGh();
+    const pending = run([{ ...ok(sha), status: "in_progress", conclusion: "" }]);
+    expect(pending).toMatchObject({ status: 1, stdout: expect.stringContaining("did not finish within 1s") });
+    const none = run([ok("0".repeat(40))]);
+    expect(none).toMatchObject({ status: 1, stdout: expect.stringContaining("No CI run found for feature") });
+  });
+
+  it("fails when the branch is not pushed or origin is behind", () => {
+    const { git, run, fakeGh, branchFile } = setup();
+    fakeGh();
+    git("commit", "-q", "--allow-empty", "-m", "more");
+    expect(run([])).toMatchObject({ status: 1, stdout: expect.stringContaining("Push your latest commit") });
+    git("branch", "local-only");
+    writeFileSync(branchFile, "local-only\n");
+    expect(run([])).toMatchObject({ status: 1, stdout: expect.stringContaining('"local-only" is not on origin') });
+    writeFileSync(branchFile, "x;rm -rf /\n");
+    expect(run([]).status).toBe(2);
+  });
+
+  it("fails clearly when gh is missing or signed out, or the branch is unknown", () => {
+    const { run, fakeGh } = setup();
+    expect(run([])).toMatchObject({ status: 2, stdout: expect.stringContaining("(gh) is not installed") });
+    fakeGh();
+    expect(run([], { FAKE_GH_AUTH: "1" })).toMatchObject({ status: 2, stdout: expect.stringContaining("not signed in") });
+    expect(run([], { TINYFAB_UPSTREAM_BUILD_BRANCH: "/nope" })).toMatchObject({ status: 2, stdout: expect.stringContaining("No branch output") });
+  });
+
+  it("is on in dogfood after the tester's verdict, and off by default in the dev template", () => {
+    const dogfood = loadFactory(join(TEMPLATES, "..", "dogfood"));
+    expect(dogfood.stations.find((s) => s.id === "test")!.checks.map((c) => c.name)).toEqual(["verdict", "ci"]);
+    expect(loadFactory(join(TEMPLATES, "dev")).stations.find((s) => s.id === "test")!.checks.map((c) => c.name)).toEqual(["verdict"]);
+    expect(readFileSync(join(TEMPLATES, "dev/checks/ci.sh"), "utf8")).toBe(readFileSync(join(TEMPLATES, "..", "dogfood/checks/ci.sh"), "utf8"));
   });
 });
 

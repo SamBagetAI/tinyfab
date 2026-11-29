@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # Every pushed branch, so tinyfab's `ci` check can read the result before merge-ready.
+    branches: ["**"]
   pull_request:
 
 permissions:

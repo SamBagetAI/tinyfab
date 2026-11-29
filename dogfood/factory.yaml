@@ -54,6 +54,8 @@ stations:
       - { name: report, kind: text }
     checks:
       - { type: command, name: verdict, run: "node checks/verdict.mjs" }
+      # Waits for GitHub Actions on the exact commit the builder pushed; tinyfab only reads the result.
+      - { type: command, name: ci, run: "sh checks/ci.sh", timeout_s: 1200 }
     on_fail: { retry: 0, then: build }   # a failed test goes back to the builder with the report
     decision_card: true            # the tester writes the card you see at merge-ready
 

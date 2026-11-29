@@ -201,6 +201,40 @@ describe("engine: content factory end to end", () => {
   });
 });
 
+describe("engine: command checks see earlier stations", () => {
+  it("passes upstream output paths in TINYFAB_UPSTREAM_<STATION>_<OUTPUT>", async () => {
+    const root = mkdtempSync(join(tmpdir(), "tinyfab-upstream-"));
+    writeFileSync(
+      join(root, "factory.yaml"),
+      `version: 1
+name: upstream
+roles: { w: {} }
+stations:
+  - id: first
+    role: w
+    outputs: [{ name: out, kind: text }, { name: release-notes, kind: text }]
+  - id: second-step
+    role: w
+    outputs: [{ name: ok, kind: text }]
+    checks:
+      - { type: command, name: show, run: "node -e \\"console.log(process.env.TINYFAB_UPSTREAM_FIRST_OUT + '|' + process.env.TINYFAB_UPSTREAM_FIRST_RELEASE_NOTES + '|' + process.env.TINYFAB_UPSTREAM_SECOND_STEP_OK)\\"" }
+`,
+    );
+    const e = makeEngine(root);
+    const w = e.registerAgent("w", ["w"]);
+    const t = e.createTask("x", "two steps");
+    e.claim(w.id, "w");
+    await e.submit(w.id, t.id, { out: "feature-branch", "release-notes": "notes" });
+    e.claim(w.id, "w");
+    const r = await e.submit(w.id, t.id, { ok: "yes" });
+    const [out, notes, self] = r.checks[0]!.output.trim().split("|");
+    expect(readFileSync(out!, "utf8")).toBe("feature-branch");
+    expect(readFileSync(notes!, "utf8")).toBe("notes");
+    expect(self).toBe("undefined"); // the station's own outputs stay in TINYFAB_OUTPUT_*
+    expect(e.getTask(t.id).task.state).toBe("done");
+  });
+});
+
 describe("engine: work found along the way", () => {
   it("links a found task to its parent, writes both events and starts at the first station", () => {
     const e = makeEngine(tempProject());
