@@ -53,6 +53,13 @@ export function computeMetrics(db: Db, factory: Factory, now = new Date()) {
   );
   const stateCounts = all<{ station: string; state: string; n: number }>("SELECT station, state, COUNT(*) AS n FROM tasks GROUP BY station, state");
 
+  // Passed today, per station: in the server's local time zone, so "today" matches the person's day.
+  const today = localDay(now);
+  const passedToday = new Map<string, number>();
+  for (const r of all<{ station: string; ended_at: string | null }>("SELECT station, ended_at FROM attempts WHERE status = 'passed'")) {
+    if (r.ended_at && localDay(new Date(r.ended_at)) === today) passedToday.set(r.station, (passedToday.get(r.station) ?? 0) + 1);
+  }
+
   const stations = factory.stations.map((s) => {
     const d = durations.get(s.id) ?? [];
     const a = attemptStats.get(s.id);
@@ -68,6 +75,7 @@ export function computeMetrics(db: Db, factory: Factory, now = new Date()) {
       cost_usd: a?.cost != null ? round(a.cost, 4) : null,
       reported_usd: a?.cost != null ? round(a.cost, 4) : null,
       measured_usd: a?.measured != null ? round(a.measured, 4) : null,
+      passed_today: passedToday.get(s.id) ?? 0,
     };
   });
 
@@ -88,6 +96,14 @@ export function computeMetrics(db: Db, factory: Factory, now = new Date()) {
   );
   const approvalsTotal = Object.values(approvals).reduce((a, b) => a + b, 0);
 
+  // Judged attempts per agent name, newest first, for the shipped count and the first-try streak.
+  const judged = new Map<string, { n: number; status: string }[]>();
+  for (const r of all<{ name: string; n: number; status: string }>(
+    `SELECT x.name, a.n, a.status FROM attempts a JOIN agents x ON x.id = a.agent_id
+     WHERE a.status IN ('passed', 'failed') ORDER BY COALESCE(a.ended_at, a.started_at) DESC, a.id DESC`,
+  )) {
+    judged.set(r.name, [...(judged.get(r.name) ?? []), r]);
+  }
   const agents = all<{ name: string; roles_json: string; last_seen: string; attempts: number; graded: number; cost: number | null; measured: number | null }>(
     `SELECT ag.name, ag.roles_json, MAX(ag.last_seen) AS last_seen,
             (SELECT COUNT(*) FROM attempts a JOIN agents x ON x.id = a.agent_id WHERE x.name = ag.name AND a.status != 'working') AS attempts,
@@ -105,6 +121,8 @@ export function computeMetrics(db: Db, factory: Factory, now = new Date()) {
     cost_usd: a.cost == null ? null : round(a.cost, 4),
     reported_usd: a.cost == null ? null : round(a.cost, 4),
     measured_usd: a.measured == null ? null : round(a.measured, 4),
+    shipped: (judged.get(a.name) ?? []).filter((x) => x.status === "passed").length,
+    first_try_streak: firstTryStreak(judged.get(a.name) ?? []),
   }));
 
   const cost = db
@@ -259,6 +277,25 @@ function money(x: number | null): number | null {
 function share(part: number | null, whole: number | null): number | null {
   if (whole == null || whole <= 0) return null;
   return round((part ?? 0) / whole, 2);
+}
+
+/**
+ * Consecutive first-try passes, newest first, over judged attempts only (passed or failed).
+ * A fail, or a pass that needed more than one attempt at its station, ends the streak.
+ */
+export function firstTryStreak(newestFirst: { n: number; status: string }[]): number {
+  let streak = 0;
+  for (const a of newestFirst) {
+    if (a.status !== "passed" || a.n !== 1) break;
+    streak++;
+  }
+  return streak;
+}
+
+/** YYYY-MM-DD of a date in the server's local time zone. */
+function localDay(d: Date): string {
+  const p = (x: number) => String(x).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
 function firstTryRate(db: Db, station: string): number | null {

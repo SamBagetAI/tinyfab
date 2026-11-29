@@ -32,7 +32,7 @@ describe("factory floor model", () => {
   const st = (id: string) => m.stations.find((s: { id: string }) => s.id === id);
 
   it("puts a working ant with the agent's name where a claim is held, and naps elsewhere", () => {
-    expect(st("build").ant).toEqual({ role: "builder", outfit: "wrench", state: "working", agents: ["builder-l"] });
+    expect(st("build").ant).toEqual({ role: "builder", outfit: "wrench", state: "working", agents: ["builder-l"], stats: null });
     expect(st("plan").ant).toMatchObject({ outfit: "clipboard", state: "napping", agents: [] });
     expect(st("review").ant).toMatchObject({ outfit: "magnifier", state: "checking" });
     expect(m.moving).toBe(true);
@@ -107,7 +107,72 @@ describe("factory floor drawing", () => {
   });
 
   it("draws an empty factory without failing", () => {
+    expect(floorSvg(floorModel({ stations: [], tasks: [] }, { stations: [] }, { agents: [], stations: [] }))).toContain("<svg");
     expect(floorSvg(floorModel({ stations: [], tasks: [] }, { stations: [] }))).toContain("<svg");
     expect(floorModel(undefined, undefined).truck.done).toBe(0);
+  });
+});
+
+describe("factory floor game stats", () => {
+  const board = { stations, tasks: [task(3, "build", "working", { agent_name: "builder-l" }), task(5, "review", "working", { agent_name: "reviewer-r" })] };
+  const metrics = {
+    agents: [
+      { name: "builder-l", shipped: 7, first_try_streak: 3 },
+      { name: "reviewer-r", shipped: 2, first_try_streak: 0 },
+      { name: "planner-p", shipped: 9, first_try_streak: 9 },
+    ],
+    stations: [
+      { id: "plan", passed_today: 4 },
+      { id: "build", passed_today: 0 },
+      { id: "review", passed_today: 1 },
+      { id: "merge-ready", passed_today: 0 },
+    ],
+  };
+
+  it("shows each working agent's record on its tag and the passes today on each station sign", () => {
+    const m = floorModel(board, factory({}), metrics);
+    expect(m.stations[1].ant.stats).toEqual({ shipped: 7, streak: 3 });
+    expect(m.stations[0].passedToday).toBe(4);
+    const svg = floorSvg(m);
+    expect(svg).toContain(">7 shipped · 3 in a row<");
+    expect(svg).toContain(">plan · 4 today<");
+    expect(svg).toContain(">build · 0 today<");
+    expect(svg).toContain(">merge-ready<"); // a human booth shows no count: it records approvals, not attempts
+    expect(svg).toContain("builder-l working (7 shipped · 3 in a row), 0 passed today");
+  });
+
+  it("shows no pass count at a human-only booth, even when the metrics list it", () => {
+    const m = floorModel(board, factory({}), { ...metrics, stations: [...metrics.stations.filter((s) => s.id !== "merge-ready"), { id: "merge-ready", passed_today: 5 }] });
+    const booth = m.stations.find((s: { id: string }) => s.id === "merge-ready");
+    expect(booth.passedToday).toBeNull();
+    const svg = floorSvg(m);
+    expect(svg).toContain(">merge-ready<");
+    expect(svg).not.toContain("merge-ready · ");
+    expect(svg).toContain("merge-ready: 0 tasks; done");
+  });
+
+  it("hides the streak when it is zero, and the tag of a napping ant", () => {
+    const svg = floorSvg(floorModel(board, factory({}), metrics));
+    expect(svg).toContain(">2 shipped<");
+    expect(svg).not.toContain("0 in a row");
+    expect(svg).not.toContain("9 shipped"); // planner-p holds no claim: the plan ant naps without a tag
+  });
+
+  it("draws no numbers without metrics", () => {
+    const m = floorModel(board, factory({}));
+    expect(m.stations[1].ant.stats).toBeNull();
+    expect(m.stations[1].passedToday).toBeNull();
+    const svg = floorSvg(m);
+    expect(svg).not.toContain("shipped");
+    expect(svg).not.toContain("today");
+  });
+
+  it("escapes agent names in tags", () => {
+    const evil = "<script>alert(1)</script>";
+    const svg = floorSvg(
+      floorModel({ stations, tasks: [task(3, "build", "working", { agent_name: evil })] }, factory({}), { agents: [{ name: evil, shipped: 1, first_try_streak: 1 }], stations: [] }),
+    );
+    expect(svg).not.toContain("<script>");
+    expect(svg).toContain("&lt;script&gt;alert(1)&lt;/script&gt; working (1 shipped · 1 in a row)");
   });
 });

@@ -282,6 +282,20 @@ with a flag, raised when a task waits for you. Every task is a box at its statio
 more". Done tasks ride the truck at the end, counted from the store. It reads only recorded data
 (agents waiting for work are not recorded, so they nap) and redraws on every event.
 
+A working ant's tag shows its agent's record, and each station sign shows how many tasks passed
+there today, for example "builder-a", "7 shipped · 3 in a row" and "build · 4 today". The numbers
+come from `/api/metrics` (if that fails, the floor draws without them) and are counted by agent
+name, so an agent that reconnects keeps its record:
+
+- **Shipped** (`shipped` on each agent): the agent's attempts that passed their station.
+- **In a row** (`first_try_streak`): the agent's judged attempts (passed or failed), newest first,
+  counted while each one passed on the first attempt at its station. A fail, or a pass that needed a
+  second attempt, ends it. Released, expired and closed attempts are skipped: their work was never
+  judged. Hidden when it is 0.
+- **Today** (`passed_today` on each station): attempts that passed at that station and ended today,
+  in the server's local time zone. Shown on agent stations only: a human-only gate records
+  approvals, not attempts, so its booth shows just its name.
+
 ## Develop
 
 ```bash

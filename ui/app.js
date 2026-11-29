@@ -297,10 +297,15 @@ async function renderFactory() {
 
 /** The live factory floor at the top of the Factory page (ui/floor.js). Only this part re-renders on events. */
 async function renderFloor(factory) {
-  const [floor, board, f] = await Promise.all([import("/floor.js"), api("/api/board"), factory || api("/api/factory")]);
+  const [floor, board, f, m] = await Promise.all([
+    import("/floor.js"),
+    api("/api/board"),
+    factory || api("/api/factory"),
+    api("/api/metrics").catch(() => null), // without metrics the floor draws without numbers
+  ]);
   const el = document.getElementById("floor");
   if (!el || current !== "factory") return;
-  el.innerHTML = floor.floorSvg(floor.floorModel(board, f));
+  el.innerHTML = floor.floorSvg(floor.floorModel(board, f, m));
 }
 
 async function renderMetrics() {

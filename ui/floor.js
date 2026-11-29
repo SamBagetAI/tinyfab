@@ -1,5 +1,5 @@
 // tinyfab factory floor: the Factory page's live picture. Pure functions, no DOM, no fetch.
-// floorModel() turns /api/board and /api/factory into a scene; floorSvg() draws it as an SVG string.
+// floorModel() turns /api/board, /api/factory and /api/metrics into a scene; floorSvg() draws it as an SVG string.
 // Everything shown comes from what the store recorded: no made-up activity.
 
 export const MAX_BOXES = 6;
@@ -27,9 +27,14 @@ const box = (t) => ({ id: t.id, state: t.state, brief: t.brief ?? "" });
  *   checking when a task there waits for its checks, napping otherwise) and the agents holding claims.
  * - belt: the station's active tasks; booth (human gates): the tasks waiting for a person.
  * - truck: the number of done tasks, from the factory counts (the board only returns the latest 30).
+ * - metrics (optional, /api/metrics): the first agent's record on its ant's tag (`stats`: tasks shipped
+ *   and first-try streak) and each agent station's passes today (`passedToday`). Null without metrics,
+ *   and always null at a human-only station.
  */
-export function floorModel(board, factory, max = MAX_BOXES) {
+export function floorModel(board, factory, metrics, max = MAX_BOXES) {
   const tasks = (board && board.tasks) || [];
+  const agentStats = new Map(((metrics && metrics.agents) || []).map((a) => [a.name, { shipped: a.shipped ?? 0, streak: a.first_try_streak ?? 0 }]));
+  const passedToday = new Map(((metrics && metrics.stations) || []).map((s) => [s.id, s.passed_today ?? 0]));
   const stations = ((board && board.stations) || []).map((s) => {
     const here = tasks.filter((t) => t.station === s.id && t.state !== "done" && t.state !== "cancelled");
     const human = !s.role;
@@ -41,13 +46,15 @@ export function floorModel(board, factory, max = MAX_BOXES) {
       const working = here.filter((t) => t.state === "working");
       const agents = [...new Set(working.map((t) => t.agent_name).filter(Boolean))];
       const state = working.length ? "working" : here.some((t) => t.state === "checking") ? "checking" : "napping";
-      ant = { role: s.role, outfit: OUTFITS[s.role] || "plain", state, agents };
+      ant = { role: s.role, outfit: OUTFITS[s.role] || "plain", state, agents, stats: (agents.length && agentStats.get(agents[0])) || null };
     }
     return {
       id: s.id,
       role: s.role ?? null,
       gate,
       ant,
+      // A human-only station records approvals, not attempts, so it has no pass count to show.
+      passedToday: metrics && !human ? (passedToday.get(s.id) ?? 0) : null,
       belt: cap(onBelt.map(box), max),
       booth: gate ? { ...cap(atBooth.map(box), max), waiting: atBooth.filter((t) => t.state === "awaiting_approval").length } : null,
     };
@@ -154,6 +161,17 @@ function label(x, y, text, cls = "fl-label") {
   return `<text x="${x}" y="${y}" class="${cls}" text-anchor="middle">${esc(text)}</text>`;
 }
 
+/** The tag under an agent's name: "7 shipped · 3 in a row", the streak part only when there is one. */
+export function statsText(stats) {
+  if (!stats) return "";
+  return `${stats.shipped} shipped` + (stats.streak ? ` · ${stats.streak} in a row` : "");
+}
+
+/** The station sign: its id, then "· N today" when the metrics are known. */
+function signText(s, name = s.id) {
+  return s.passedToday == null ? name : `${name} · ${s.passedToday} today`;
+}
+
 function agentCell(s, x0) {
   const cx = x0 + 62;
   const ant = s.ant;
@@ -166,9 +184,10 @@ function agentCell(s, x0) {
   return `<g class="fl-station ${ant.state}" data-station="${esc(s.id)}">
     ${label(cx, 22, who || s.role, who ? "fl-name" : "fl-label")}
     ${label(cx, 38, status, "fl-small")}
+    ${who && ant.stats ? label(cx, 54, statsText(ant.stats), "fl-tag") : ""}
     ${antSvg(ant, cx)}${zzz}
     ${stack(s.belt, x0 + 124, BELT, 3)}
-    ${label(x0 + AGENT_W / 2, BELT + 40, s.id, "fl-station-id")}
+    ${label(x0 + AGENT_W / 2, BELT + 40, signText(s), "fl-station-id")}
   </g>`;
 }
 
@@ -233,7 +252,9 @@ export function floorSvg(model) {
     .map((s) => {
       const n = s.belt.shown.length + s.belt.more + (s.booth ? s.booth.shown.length + s.booth.more : 0);
       const who = s.ant ? (s.ant.state === "working" ? `, ${s.ant.agents.join(", ") || "an agent"} working` : `, ant ${s.ant.state}`) : "";
-      return `${s.id}: ${n} task${n === 1 ? "" : "s"}${who}`;
+      const record = s.ant && s.ant.state === "working" && s.ant.stats ? ` (${statsText(s.ant.stats)})` : "";
+      const today = s.passedToday == null ? "" : `, ${s.passedToday} passed today`;
+      return `${s.id}: ${n} task${n === 1 ? "" : "s"}${who}${record}${today}`;
     })
     .concat(`done: ${model.truck.done}`)
     .join("; ");
