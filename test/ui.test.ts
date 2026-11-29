@@ -74,6 +74,8 @@ describe("read-only UI server", () => {
     expect(m.cost.judges).toMatchObject({ measured_usd: null, checks: 3, measured_checks: 0 });
     expect(draft).toMatchObject({ reported_usd: 0.03, measured_usd: null });
     expect(m.agents.find((a: { name: string }) => a.name === "reviewer-1")).toMatchObject({ graded: 3, attempts: 0 });
+    expect(m.agents.find((a: { name: string }) => a.name === "writer-1")).toMatchObject({ shipped: 1, first_try_streak: 0 });
+    expect(draft).toMatchObject({ passed_today: 1 });
 
     const f = await get("/api/factory").then((r) => r.json());
     expect(f.stations[1].checks[1]).toEqual({ name: "claims", type: "judge", role: "reviewer", pass: "score >= 4" });
