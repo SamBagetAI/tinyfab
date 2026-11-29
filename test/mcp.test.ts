@@ -37,7 +37,7 @@ describe("MCP server: three agents run the content factory", () => {
 
     const tools = (await writer.listTools()).tools.map((t) => t.name).sort();
     expect(tools).toEqual([
-      "agent_register", "check_claim", "check_report", "factory_describe", "failure_tag", "task_approve", "task_cancel", "task_claim",
+      "agent_register", "check_claim", "check_report", "factory_describe", "factory_update", "failure_tag", "task_approve", "task_cancel", "task_claim",
       "task_create", "task_get", "task_heartbeat", "task_list", "task_reject", "task_release",
       "task_submit", "task_unblock", "trace_get",
     ]);

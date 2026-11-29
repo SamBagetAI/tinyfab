@@ -80,6 +80,7 @@ const EVENT_LABEL = {
   check_lease_expired: "Judge lease expired",
   failure_tagged: "Failure tagged",
   agent_registered: "Agent registered",
+  factory_updated: "Factory updated",
 };
 
 function eventDetail(e) {
@@ -157,7 +158,8 @@ async function renderTask(id) {
           (c) => `<li><div class="row"><b>${esc(c.name)}</b><span class="muted small">${esc(c.type)}</span>${checkBadge(c.status)}
             ${c.score != null ? `<span class="small">score ${c.score}</span>` : ""}
             ${c.run_by_name ? `<span class="muted small">by ${esc(c.run_by_name)}</span>` : ""}</div>
-            ${c.output ? `<pre>${esc(c.output)}</pre>` : ""}</li>`,
+            ${c.output ? `<pre>${esc(c.output)}</pre>` : ""}
+            ${c.private_output ? `<details><summary class="small muted">Hidden scorer log (only shown here, never to agents)</summary><pre>${esc(c.private_output)}</pre></details>` : ""}</li>`,
         )
         .join("");
       const cost = a.cost_usd != null ? usd(a.cost_usd) : "cost not reported";

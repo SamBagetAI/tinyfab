@@ -1,11 +1,12 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { Engine, EngineError, FAILURE_CAUSES } from "../engine/engine.js";
+import { FactoryError } from "../factory/schema.js";
 
-export const VERSION = "0.3.0";
+export const VERSION = "0.4.0";
 
 /** Tools that act for a human. Keep them on "ask every time" in your agent. */
-export const HUMAN_TOOLS = ["task_approve", "task_reject", "task_unblock"] as const;
+export const HUMAN_TOOLS = ["task_approve", "task_reject", "task_unblock", "factory_update"] as const;
 
 type Result = { content: { type: "text"; text: string }[]; isError?: boolean };
 
@@ -14,7 +15,7 @@ function ok(value: unknown): Result {
 }
 
 function fail(e: unknown): Result {
-  const msg = e instanceof EngineError ? e.message : `Internal error: ${(e as Error).message}`;
+  const msg = e instanceof EngineError || e instanceof FactoryError ? e.message : `Internal error: ${(e as Error).message}`;
   return { content: [{ type: "text", text: msg }], isError: true };
 }
 
@@ -60,6 +61,19 @@ export function createSessionServer(engine: Engine): McpServer {
     "factory_describe",
     { description: "Describes the factory: stations in order, roles, outputs, checks and task counts per state." },
     () => run(() => engine.describe()),
+  );
+
+  server.registerTool(
+    "factory_update",
+    {
+      description:
+        "HUMAN ACTION. Only call this when the human user explicitly asks to change the factory. Replaces factory.yaml with new content after validating it, then reloads the running factory. Invalid content is refused with the list of problems.",
+      inputSchema: {
+        content: z.string().min(1).describe("The full new factory.yaml"),
+        reason: z.string().min(1).describe("Why the factory changes; recorded with the version"),
+      },
+    },
+    ({ content, reason }) => run(() => engine.updateFactory(content, reason, `human(via ${agentName})`)),
   );
 
   server.registerTool(

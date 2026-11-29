@@ -1,0 +1,13 @@
+# Build
+
+Implement the approved plan (in `upstream`, from the plan station) on a new local branch.
+
+1. Create a branch from the main branch, for example `tinyfab/task-<id>-<slug>`. Never commit to the main branch.
+2. Make the change and its tests. Keep it to the plan; note anything you had to change.
+3. Run the project's checks yourself before submitting.
+4. Commit on your branch. Do not push, merge or open a pull request.
+5. Output:
+   - `branch`: the branch name only.
+   - `summary`: what changed and why, and anything that differs from the plan.
+   - `diff`: `git diff <main>...<branch>`.
+6. Submit. tinyfab runs the checks in a clean checkout of your branch, then a reviewer agent grades the diff. On a fail you get the output and the reviewer's comments.

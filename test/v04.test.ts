@@ -1,0 +1,144 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { FactoryError, parseFactory } from "../src/factory/schema.js";
+import { makeEngine, tempProject, TEMPLATES } from "./helpers.js";
+
+const SECRET = "EXPECTED-ANSWER-42";
+
+/** A project whose single station is graded by a hidden scorer with files outside the project. */
+function holdoutProject() {
+  const root = tempProject("blank");
+  const hidden = mkdtempSync(join(tmpdir(), "tinyfab-holdout-"));
+  writeFileSync(join(hidden, "expected.txt"), SECRET);
+  writeFileSync(
+    join(root, "score.mjs"),
+    `import { readFileSync } from "node:fs";
+const expected = readFileSync(process.env.TINYFAB_HOLDOUT_DIR + "/expected.txt", "utf8");
+const got = readFileSync(process.env.TINYFAB_OUTPUT_RESULT, "utf8").trim();
+console.log("comparing against " + expected);
+const pass = got === expected;
+console.log(JSON.stringify({ pass, score: pass ? 1 : 0, summary: pass ? "all hidden cases pass" : "1 of 1 hidden cases fail" }));`,
+  );
+  writeFileSync(
+    join(root, "factory.yaml"),
+    `version: 1
+name: hidden
+roles: { worker: {} }
+stations:
+  - id: work
+    role: worker
+    outputs: [{ name: result, kind: text }]
+    checks:
+      - { type: holdout, name: hidden-cases, run: "node score.mjs", files: "${hidden}" }
+`,
+  );
+  return { root, hidden };
+}
+
+describe("holdout checks", () => {
+  it("only accept hidden files outside the project folder", () => {
+    const { root, hidden } = holdoutProject();
+    const yaml = (files: string) => `version: 1\nname: t\nroles: { w: {} }\nstations:\n  - id: a\n    role: w\n    checks: [{ type: holdout, name: h, run: x, files: "${files}" }]\n`;
+    expect(() => parseFactory(yaml(hidden), root)).not.toThrow();
+    mkdirSync(join(root, "tests-hidden"));
+    expect(() => parseFactory(yaml("tests-hidden"), root)).toThrow(/must live outside the project folder/);
+    expect(() => parseFactory(yaml(join(hidden, "nope")), root)).toThrow(/not found/);
+  });
+
+  it("never show the scorer's log to agents, only the score and summary", async () => {
+    const { root } = holdoutProject();
+    const e = makeEngine(root);
+    const w = e.registerAgent("w", ["worker"]);
+    const t = e.createTask("x", "find the answer");
+
+    e.claim(w.id, "worker");
+    const fail = await e.submit(w.id, t.id, { result: "41" });
+    expect(fail.checks).toEqual([{ name: "hidden-cases", type: "holdout", status: "failed", output: "score 0: 1 of 1 hidden cases fail" }]);
+    expect(fail.task.feedback).toBe('Hidden check "hidden-cases" failed on attempt 1:\nscore 0: 1 of 1 hidden cases fail');
+
+    const again = e.claim(w.id, "worker")!;
+    const seenByAgents = JSON.stringify([fail, again, e.getTask(t.id), e.trace(t.id)]);
+    expect(seenByAgents).not.toContain(SECRET);
+    expect(seenByAgents).not.toContain("private_output");
+
+    const pass = await e.submit(w.id, t.id, { result: SECRET });
+    expect(pass.checks[0]).toMatchObject({ status: "passed", output: "score 1: all hidden cases pass" });
+    expect(e.getTask(t.id).task.state).toBe("done");
+
+    // The local human UI may read the full log.
+    const ui = e.taskView(t.id);
+    expect(ui.attempts[0]!.checks[0]).toMatchObject({ type: "holdout", score: 0 });
+    expect(String(ui.attempts[0]!.checks[0]!.private_output)).toContain(SECRET);
+  });
+});
+
+describe("factory_update", () => {
+  it("validates, writes, reloads and records a version; refuses invalid content", () => {
+    const root = tempProject();
+    const e = makeEngine(root);
+    const original = readFileSync(join(root, "factory.yaml"), "utf8");
+    e.recordFactoryVersion(original, "first load");
+
+    expect(() => e.updateFactory(original.replace("role: writer", "role: ghost"), "typo", "human(via sam)")).toThrow(FactoryError);
+    expect(readFileSync(join(root, "factory.yaml"), "utf8")).toBe(original);
+
+    const next = original.replace("--max 1300", "--max 900");
+    const r = e.updateFactory(next, "shorter posts", "human(via sam)");
+    expect(r).toEqual({ stations: ["brief", "draft", "approve"], orphaned_stations: [] });
+    expect(readFileSync(join(root, "factory.yaml"), "utf8")).toBe(next);
+    expect(e.definition.stations[1]!.checks[0]).toMatchObject({ run: "node checks/length.mjs --max 900" });
+    expect(e.factoryVersions()).toHaveLength(2);
+    expect(e.recentEvents(1)[0]).toMatchObject({ type: "factory_updated", actor: "human(via sam)", payload: { reason: "shorter posts" } });
+  });
+});
+
+describe("dev template", () => {
+  it("gives the builder and the reviewer the approved plan", async () => {
+    const e = makeEngine(tempProject("dev"));
+    const planner = e.registerAgent("planner-1", ["planner"]);
+    const builder = e.registerAgent("builder-1", ["builder"]);
+    const reviewer = e.registerAgent("reviewer-1", ["reviewer"]);
+    const human = e.registerAgent("sam", []);
+
+    const t = e.createTask("agent:sam", "Add a status command");
+    e.claim(planner.id, "planner");
+    await e.submit(planner.id, t.id, { plan: "Goal: tinyfab status prints the board." });
+    expect(e.getTask(t.id).task).toMatchObject({ station: "plan", state: "awaiting_approval" });
+    e.approve(t.id, "plan ok", human.id);
+
+    const c = e.claim(builder.id, "builder")!;
+    expect(c.upstream).toEqual([{ station: "plan", outputs: { plan: "Goal: tinyfab status prints the board." } }]);
+    expect(c.station.checks.map((x) => x.name)).toEqual(["typecheck", "tests", "review"]);
+    expect(reviewer.roles).toEqual(["reviewer"]);
+  });
+
+  it("in-branch.sh runs the command in a clean checkout of the submitted branch", () => {
+    const repo = mkdtempSync(join(tmpdir(), "tinyfab-git-"));
+    const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { stdio: "pipe" });
+    git("init", "-q", "-b", "main");
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init");
+    git("checkout", "-q", "-b", "feature");
+    writeFileSync(join(repo, "only-on-branch.txt"), "hi");
+    git("add", ".");
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "feature");
+    git("checkout", "-q", "main");
+
+    const branchFile = join(repo, "branch.txt");
+    const run = (branch: string, ...cmd: string[]) => {
+      writeFileSync(branchFile, branch + "\n");
+      return spawnSync("sh", [join(TEMPLATES, "dev/checks/in-branch.sh"), ...cmd], {
+        cwd: repo,
+        env: { ...process.env, TINYFAB_OUTPUT_BRANCH: branchFile },
+        encoding: "utf8",
+      });
+    };
+    expect(run("feature", "test", "-f", "only-on-branch.txt").status).toBe(0);
+    expect(run("main", "test", "-f", "only-on-branch.txt").status).toBe(1);
+    expect(run("nope", "true")).toMatchObject({ status: 2, stdout: expect.stringContaining('Branch "nope" not found') });
+    expect(run("x;rm -rf /", "true").status).toBe(2);
+    expect(git("worktree", "list").toString().trim().split("\n")).toHaveLength(1); // cleaned up
+  });
+});

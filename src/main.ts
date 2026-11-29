@@ -1,9 +1,8 @@
-import { createHash } from "node:crypto";
-import { appendFileSync, cpSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, readFileSync, readdirSync, statSync, watch } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Engine } from "./engine/engine.js";
-import { FactoryError, loadFactory } from "./factory/schema.js";
+import { FactoryError, loadFactory, parseFactory } from "./factory/schema.js";
 import { startServer } from "./http.js";
 import { HUMAN_TOOLS, VERSION } from "./mcp/server.js";
 import { openDb } from "./store/db.js";
@@ -14,7 +13,7 @@ const DEFAULT_PORT = 4317;
 const HELP = `tinyfab ${VERSION}: run your own factory, with your agents over MCP.
 
 Usage:
-  tinyfab init [--template content|blank]   write factory.yaml and starter files here
+  tinyfab init [--template content|dev|blank]   write factory.yaml and starter files here
   tinyfab serve [--port ${DEFAULT_PORT}]             start the MCP server (and status page)
   tinyfab validate                          check factory.yaml
   tinyfab mcp-config [claude|codex]         print how to connect an agent
@@ -97,9 +96,10 @@ function init(root: string, template: string): number {
 async function serve(root: string, port: number): Promise<number> {
   const factory = loadFactory(root);
   const db = openDb(join(root, ".tinyfab", "tinyfab.db"));
-  recordFactoryVersion(db, readFileSync(join(root, "factory.yaml"), "utf8"));
   const engine = new Engine({ root, factory, db });
+  engine.recordFactoryVersion(readFileSync(join(root, "factory.yaml"), "utf8"), "changed on disk");
   const running = await startServer(engine, port);
+  const stopWatch = watchFactory(root, engine);
   const url = `http://127.0.0.1:${running.port}`;
   console.log(`tinyfab ${VERSION}: factory "${factory.name}" (${factory.stations.length} stations)`);
   console.log(`  MCP     ${url}/mcp`);
@@ -110,17 +110,40 @@ async function serve(root: string, port: number): Promise<number> {
     process.once("SIGINT", r);
     process.once("SIGTERM", r);
   });
+  stopWatch();
   await running.close();
   db.close();
   return 0;
 }
 
-function recordFactoryVersion(db: ReturnType<typeof openDb>, content: string) {
-  const hash = createHash("sha256").update(content).digest("hex").slice(0, 16);
-  const last = db.prepare("SELECT hash FROM factory_versions ORDER BY id DESC LIMIT 1").get() as { hash: string } | undefined;
-  if (last?.hash !== hash) {
-    db.prepare("INSERT INTO factory_versions (at, hash, content, reason) VALUES (?, ?, ?, ?)").run(new Date().toISOString(), hash, content, last ? "changed on disk" : "first load");
-  }
+/** Reloads factory.yaml when it changes on disk. An invalid edit is reported and the running definition is kept. */
+function watchFactory(root: string, engine: Engine): () => void {
+  const file = join(root, "factory.yaml");
+  let timer: NodeJS.Timeout | undefined;
+  const check = () => {
+    let content: string;
+    try {
+      content = readFileSync(file, "utf8");
+    } catch {
+      return; // mid-save; the next event will retry
+    }
+    try {
+      const next = parseFactory(content, root);
+      engine.reload(next, content, "changed on disk", "human(file)");
+    } catch (e) {
+      if (e instanceof FactoryError) console.error(`factory.yaml changed but is invalid; keeping the running version.\n${e.message}`);
+      else throw e;
+    }
+  };
+  const watcher = watch(root, (_event, name) => {
+    if (name !== "factory.yaml") return;
+    clearTimeout(timer);
+    timer = setTimeout(check, 150);
+  });
+  return () => {
+    clearTimeout(timer);
+    watcher.close();
+  };
 }
 
 export function mcpConfig(client: string, port: number): string {

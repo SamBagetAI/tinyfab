@@ -57,8 +57,8 @@ describe("factory schema", () => {
 
   it("accepts judges and refuses check types this version cannot run yet", () => {
     expect(problems(base + `stations:\n  - id: a\n    role: writer\n    checks: [{ type: judge, name: v, role: reviewer, rubric: r.md }]\n`)).toEqual([]);
-    const p = problems(base + `stations:\n  - id: a\n    role: writer\n    checks: [{ type: holdout, name: h, run: x, files: /tmp/h }]\n`);
-    expect(p).toEqual([`station "a": check "h" type "holdout" is not supported in this version yet (supported: command, judge)`]);
+    const p = problems(base + `stations:\n  - id: a\n    role: writer\n    checks: [{ type: human, name: h, question: "ok?" }]\n`);
+    expect(p).toEqual([`station "a": check "h" type "human" is not supported in this version yet (supported: command, judge, holdout)`]);
   });
 
   it("checks judge pass rules and rubric files", () => {

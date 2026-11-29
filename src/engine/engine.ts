@@ -1,8 +1,8 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import type { Db } from "../store/db.js";
-import { type Factory, type Station, looksLikePath, parsePassRule } from "../factory/schema.js";
+import { type Factory, type Station, expandHome, looksLikePath, parseFactory, parsePassRule } from "../factory/schema.js";
 import { runCommand } from "./checks.js";
 import { computeMetrics } from "./metrics.js";
 
@@ -86,6 +86,35 @@ export class Engine {
 
   get definition(): Factory {
     return this.factory;
+  }
+
+  /** Records factory.yaml content if it changed since the last recorded version. Returns true when recorded. */
+  recordFactoryVersion(content: string, reason: string): boolean {
+    const hash = createHash("sha256").update(content).digest("hex").slice(0, 16);
+    const last = this.db.prepare("SELECT hash FROM factory_versions ORDER BY id DESC LIMIT 1").get() as { hash: string } | undefined;
+    if (last?.hash === hash) return false;
+    this.db.prepare("INSERT INTO factory_versions (at, hash, content, reason) VALUES (?, ?, ?, ?)").run(this.ts(), hash, content, last ? reason : "first load");
+    return true;
+  }
+
+  /** Swaps in a new validated definition (file edited on disk or factory_update). */
+  reload(factory: Factory, content: string, reason: string, actor: string) {
+    this.factory = factory;
+    if (this.recordFactoryVersion(content, reason)) this.event(null, "factory_updated", actor, { reason, stations: factory.stations.map((s) => s.id) });
+  }
+
+  /**
+   * Validates new factory.yaml content, writes it and reloads. Human action: it can change gates.
+   * Tasks at a station that no longer exists stay where they are until a human moves them.
+   */
+  updateFactory(content: string, reason: string, actor: string) {
+    const next = parseFactory(content, this.root);
+    writeFileSync(join(this.root, "factory.yaml"), content);
+    this.reload(next, content, reason, actor);
+    const orphaned = (this.db.prepare("SELECT DISTINCT station FROM tasks WHERE state NOT IN ('done', 'cancelled')").all() as { station: string }[])
+      .map((r) => r.station)
+      .filter((id) => !next.stations.some((s) => s.id === id));
+    return { stations: next.stations.map((s) => s.id), orphaned_stations: orphaned };
   }
 
   onEvent(fn: (e: { id: number; type: string; task_id: number | null }) => void): () => void {
@@ -192,7 +221,9 @@ export class Engine {
     const task = this.task(taskId);
     const attempts = this.db.prepare("SELECT * FROM attempts WHERE task_id = ? ORDER BY id").all(taskId) as Record<string, unknown>[];
     const checks = this.db
-      .prepare("SELECT c.* FROM checks c JOIN attempts a ON a.id = c.attempt_id WHERE a.task_id = ? ORDER BY c.id")
+      .prepare(
+        "SELECT c.id, c.attempt_id, c.name, c.type, c.status, c.score, c.output, c.run_by, c.role, c.idx, c.started_at, c.ended_at FROM checks c JOIN attempts a ON a.id = c.attempt_id WHERE a.task_id = ? ORDER BY c.id",
+      )
       .all(taskId) as Record<string, unknown>[];
     const approvals = this.db.prepare("SELECT * FROM approvals WHERE task_id = ? ORDER BY id").all(taskId);
     return {
@@ -255,6 +286,7 @@ export class Engine {
         lease_until: lease,
       },
       guides: this.guidesFor(role),
+      upstream: this.upstreamOutputs(row.id, station.id),
       feedback: row.feedback,
       previous_attempts: this.previousAttempts(row.id, station.id),
     };
@@ -365,6 +397,7 @@ export class Engine {
       attempt: { id: row.attempt_id, n: row.n },
       rubric: existsSync(rubricPath) ? readFileSync(rubricPath, "utf8") : `(missing rubric ${check.rubric})`,
       guides: this.guidesFor(row.role),
+      upstream: this.upstreamOutputs(row.task_id, station.id),
       outputs,
       evidence: row.evidence_json ? JSON.parse(row.evidence_json) : [],
       how_to_report: `Grade the outputs against the brief and the rubric only. Call check_report with a score and comments; it passes when ${check.pass}. On a fail, the comments become the worker's feedback: say exactly what to fix.`,
@@ -425,7 +458,7 @@ export class Engine {
         this.event(taskId, "check_pending", "system", { check: check.name, type: "judge", role: check.role, check_id: checkId });
         return { checks: results, pending_check: { check_id: checkId, name: check.name, role: check.role } };
       }
-      if (check.type !== "command") continue; // other types are refused at load in this version
+      if (check.type !== "command" && check.type !== "holdout") continue; // other types are refused at load in this version
       const started = this.ts();
       const env: Record<string, string> = {
         TINYFAB_TASK_ID: String(taskId),
@@ -434,15 +467,29 @@ export class Engine {
         TINYFAB_ATTEMPT_DIR: dirname(join(this.root, Object.values(index)[0] ?? join(".tinyfab", "tasks", String(taskId), station.id, "_"))),
       };
       for (const [name, file] of Object.entries(index)) env[`TINYFAB_OUTPUT_${name.toUpperCase().replace(/-/g, "_")}`] = join(this.root, file);
+      if (check.type === "holdout") env.TINYFAB_HOLDOUT_DIR = expandHome(check.files);
       const r = await runCommand(check.run, { cwd: this.root, env, timeoutS: check.timeout_s });
-      const status = r.passed ? "passed" : "failed";
+
+      // Holdout: agents only ever see the score and the scorer's own summary, never its log.
+      const verdict = check.type === "holdout" ? readVerdict(r.output, r.passed) : null;
+      const passed = verdict ? verdict.pass : r.passed;
+      const status = passed ? "passed" : "failed";
+      const publicOutput = verdict
+        ? [verdict.score != null ? `score ${verdict.score}` : null, verdict.summary || null].filter(Boolean).join(": ") || (passed ? "passed" : "failed")
+        : r.output;
       const ins = this.db
-        .prepare("INSERT INTO checks (attempt_id, name, type, status, output, run_by, idx, started_at, ended_at) VALUES (?, ?, 'command', ?, ?, 'tinyfab', ?, ?, ?)")
-        .run(attempt.id, check.name, status, r.output, i, started, this.ts());
-      this.event(taskId, `check_${status}`, "system", { check: check.name, type: "command", exit_code: r.exitCode, timed_out: r.timedOut, check_id: Number(ins.lastInsertRowid) });
-      results.push({ name: check.name, type: "command", status, output: r.output });
-      if (!r.passed) {
-        this.failAttempt(taskId, attempt.id, station, `Check "${check.name}" failed on attempt ${attempt.n}:\n${r.output}`.trim());
+        .prepare("INSERT INTO checks (attempt_id, name, type, status, score, output, private_output, run_by, idx, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'tinyfab', ?, ?, ?)")
+        .run(attempt.id, check.name, check.type, status, verdict?.score ?? null, publicOutput, verdict ? r.output : null, i, started, this.ts());
+      this.event(taskId, `check_${status}`, "system", {
+        check: check.name,
+        type: check.type,
+        ...(verdict ? { score: verdict.score } : { exit_code: r.exitCode, timed_out: r.timedOut }),
+        check_id: Number(ins.lastInsertRowid),
+      });
+      results.push({ name: check.name, type: check.type, status, output: publicOutput });
+      if (!passed) {
+        const label = verdict ? `Hidden check "${check.name}"` : `Check "${check.name}"`;
+        this.failAttempt(taskId, attempt.id, station, `${label} failed on attempt ${attempt.n}:\n${publicOutput}`.trim());
         return { checks: results };
       }
     }
@@ -556,6 +603,8 @@ export class Engine {
     const detail = this.getTask(taskId);
     const names = new Map((this.db.prepare("SELECT id, name FROM agents").all() as { id: string; name: string }[]).map((a) => [a.id, a.name]));
     const MAX = 100_000;
+    // Holdout logs are shown to the local human only; no MCP tool returns them.
+    const privateOf = (checkId: number) => (this.db.prepare("SELECT private_output FROM checks WHERE id = ?").get(checkId) as { private_output: string | null }).private_output;
     const attempts = detail.attempts.map((a) => {
       const files = (a.outputs ?? {}) as Record<string, string>;
       const contents = Object.fromEntries(
@@ -569,7 +618,7 @@ export class Engine {
         ...a,
         agent_name: names.get(String((a as Record<string, unknown>).agent_id)) ?? String((a as Record<string, unknown>).agent_id),
         outputs: contents,
-        checks: (a.checks as Record<string, unknown>[]).map((c) => ({ ...c, run_by_name: c.run_by === "tinyfab" ? "tinyfab" : names.get(String(c.run_by)) ?? c.run_by ?? null })),
+        checks: (a.checks as Record<string, unknown>[]).map((c) => ({ ...c, private_output: c.type === "holdout" ? privateOf(Number(c.id)) : undefined, run_by_name: c.run_by === "tinyfab" ? "tinyfab" : names.get(String(c.run_by)) ?? c.run_by ?? null })),
       };
     });
     return { task: detail.task, attempts, approvals: detail.approvals, trace: this.trace(taskId) };
@@ -716,6 +765,27 @@ export class Engine {
     return index;
   }
 
+  /** Outputs of the latest passed attempt at every other station this task went through (e.g. the approved plan). */
+  private upstreamOutputs(taskId: number, stationId: string) {
+    const rows = this.db
+      .prepare(
+        `SELECT station, outputs_index_json FROM attempts WHERE id IN (
+           SELECT MAX(id) FROM attempts WHERE task_id = ? AND station != ? AND status = 'passed' GROUP BY station)
+         ORDER BY id`,
+      )
+      .all(taskId, stationId) as { station: string; outputs_index_json: string | null }[];
+    return rows.map((r) => {
+      const index: Record<string, string> = r.outputs_index_json ? JSON.parse(r.outputs_index_json) : {};
+      const outputs = Object.fromEntries(
+        Object.entries(index).map(([name, file]) => {
+          const p = join(this.root, file);
+          return [name, existsSync(p) ? readFileSync(p, "utf8") : "(missing file)"];
+        }),
+      );
+      return { station: r.station, outputs };
+    });
+  }
+
   private previousAttempts(taskId: number, stationId: string) {
     const attempts = this.db
       .prepare("SELECT id, n, status, outputs_index_json FROM attempts WHERE task_id = ? AND station = ? AND status != 'working' ORDER BY id")
@@ -775,4 +845,20 @@ export class Engine {
     const e = { id: Number(res.lastInsertRowid), type, task_id: taskId };
     for (const fn of this.listeners) fn(e);
   }
+}
+
+/** Reads a holdout scorer's verdict: the last stdout line that is JSON {pass, score?, summary?}. */
+function readVerdict(output: string, exitOk: boolean): { pass: boolean; score: number | null; summary: string } {
+  const lines = output.trim().split("\n").reverse();
+  for (const line of lines) {
+    try {
+      const v = JSON.parse(line);
+      if (v && typeof v === "object" && typeof v.pass === "boolean") {
+        return { pass: v.pass && exitOk, score: typeof v.score === "number" ? v.score : null, summary: typeof v.summary === "string" ? v.summary.slice(0, 500) : "" };
+      }
+    } catch {
+      // not JSON, keep looking
+    }
+  }
+  return { pass: false, score: null, summary: exitOk ? "scorer printed no verdict line" : "scorer failed" };
 }

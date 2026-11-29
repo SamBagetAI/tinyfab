@@ -1,5 +1,6 @@
 import { readFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 
@@ -84,7 +85,7 @@ export type Check = Station["checks"][number];
 export type OutputSpec = Station["outputs"][number];
 
 /** Check types this version can run. Others validate but are refused at load. */
-export const SUPPORTED_CHECKS: ReadonlySet<Check["type"]> = new Set(["command", "judge"]);
+export const SUPPORTED_CHECKS: ReadonlySet<Check["type"]> = new Set(["command", "judge", "holdout"]);
 
 /** Parses a judge pass rule like "score >= 4". */
 export function parsePassRule(rule: string): ((score: number) => boolean) | null {
@@ -161,6 +162,12 @@ function semanticProblems(f: Factory, root?: string): string[] {
       if (!SUPPORTED_CHECKS.has(c.type)) {
         problems.push(`${where}: check "${c.name}" type "${c.type}" is not supported in this version yet (supported: ${[...SUPPORTED_CHECKS].join(", ")})`);
       }
+      if (c.type === "holdout" && root) {
+        const dir = resolve(root, expandHome(c.files));
+        const rel = relative(resolve(root), dir);
+        if (!rel.startsWith("..") && !isAbsolute(rel)) problems.push(`${where}: holdout "${c.name}" files must live outside the project folder, where agents work (got "${c.files}")`);
+        else if (!existsSync(dir)) problems.push(`${where}: holdout "${c.name}" files "${c.files}" not found`);
+      }
       if (c.type === "judge") {
         if (!roles.has(c.role)) problems.push(`${where}: judge "${c.name}" unknown role "${c.role}"`);
         if (c.role === s.role) problems.push(`${where}: judge "${c.name}" must use a different role than the station (the builder never grades itself)`);
@@ -174,4 +181,8 @@ function semanticProblems(f: Factory, root?: string): string[] {
 
 export function looksLikePath(s: string): boolean {
   return !s.includes("\n") && /\.(md|txt)$/i.test(s.trim());
+}
+
+export function expandHome(p: string): string {
+  return p === "~" ? homedir() : p.startsWith("~/") ? join(homedir(), p.slice(2)) : p;
 }
