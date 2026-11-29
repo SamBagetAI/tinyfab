@@ -1,3 +1,6 @@
+import { execFile } from "node:child_process";
+import { join, resolve } from "node:path";
+import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -443,5 +446,69 @@ describe("MCP server: a session that ends frees its work", () => {
     const task = engine.getTask(t.id).task;
     expect(task.state).toBe("working");
     expect(engine.trace(t.id).some((e) => e.type === "session_closed")).toBe(false);
+  });
+});
+
+describe("MCP server: agents see which factory they are on", () => {
+  it("agent_register and factory_describe name the factory and its folder", async () => {
+    const root = tempProject();
+    running = await startServer(makeEngine(root), 0);
+    const writer = await connect(running.port);
+    const reg = await call(writer, "agent_register", { name: "writer-1", roles: ["writer"] });
+    expect(reg.factory).toEqual({ name: "content", folder: resolve(root) });
+    expect(reg.next).toContain(`You are on factory "content" in ${resolve(root)}`);
+    expect((await call(writer, "factory_describe")).folder).toBe(resolve(root));
+  });
+});
+
+const run = promisify(execFile);
+const SCRIPT = join(import.meta.dirname, "..", "scripts", "mcp-call.mjs");
+/** Runs scripts/mcp-call.mjs without TINYFAB_URL. Async: the server lives in this process. */
+async function mcpCall(args: string[]) {
+  const env = { ...process.env };
+  delete env.TINYFAB_URL;
+  try {
+    const r = await run(process.execPath, [SCRIPT, ...args], { env });
+    return { code: 0, stdout: r.stdout, stderr: r.stderr };
+  } catch (e) {
+    const err = e as { code: number; stdout: string; stderr: string };
+    return { code: err.code, stdout: err.stdout, stderr: err.stderr };
+  }
+}
+const agentCount = (engine: Engine) =>
+  ((engine as unknown as { db: { prepare(s: string): { get(): { n: number } } } }).db.prepare("SELECT COUNT(*) AS n FROM agents").get()).n;
+
+describe("scripts/mcp-call.mjs: never reaches a factory by accident", () => {
+  it("refuses to run without a server", async () => {
+    const engine = makeEngine(tempProject());
+    running = await startServer(engine, 0);
+    const r = await mcpCall(["tester", "[]", "task_list", "{}"]);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain("no server: pass --url or set TINYFAB_URL");
+    expect(r.stderr).toContain("Usage:");
+    expect(agentCount(engine)).toBe(0);
+  });
+
+  it("prints the factory it reached, then calls the tools", async () => {
+    const root = tempProject();
+    const engine = makeEngine(root);
+    running = await startServer(engine, 0);
+    const url = `http://127.0.0.1:${running.port}/mcp`;
+    const r = await mcpCall(["--url", url, "--factory", "content", "tester", "[]", "task_create", JSON.stringify({ brief: "Note" })]);
+    expect(r.code).toBe(0);
+    expect(r.stderr.startsWith(`# factory content in ${resolve(root)} at ${url}`)).toBe(true);
+    expect(r.stdout).toContain("# task_create\n");
+    expect(engine.listTasks()).toHaveLength(1);
+  });
+
+  it("stops before registering when the factory is not the expected one", async () => {
+    const engine = makeEngine(tempProject());
+    running = await startServer(engine, 0);
+    const url = `http://127.0.0.1:${running.port}/mcp`;
+    const r = await mcpCall(["--url", url, "--factory", "tinyfab", "tester", "[]", "task_create", JSON.stringify({ brief: "Junk" })]);
+    expect(r.code).toBe(3);
+    expect(r.stderr).toContain("# expected factory tinyfab, stopping before any call");
+    expect(agentCount(engine)).toBe(0);
+    expect(engine.listTasks()).toHaveLength(0);
   });
 });

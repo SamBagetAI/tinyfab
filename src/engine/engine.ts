@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync, existsSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
 import type { Db } from "../store/db.js";
 import { DECISION_OUTPUT, DECISION_SECTIONS, type Factory, type Station, expandHome, looksLikePath, parseFactory, parsePassRule } from "../factory/schema.js";
 import { runCommand } from "./checks.js";
@@ -175,6 +175,7 @@ export class Engine {
       .all() as { station: string; state: string; n: number }[];
     return {
       name: this.factory.name,
+      folder: resolve(this.root),
       description: this.factory.description,
       roles: this.factory.roles,
       stations: this.factory.stations.map((s) => ({

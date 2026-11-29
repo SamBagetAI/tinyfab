@@ -108,7 +108,14 @@ export function createSessionServer(engine: Engine): SessionServer {
         agentId = a.id;
         agentName = a.name;
         registered.push(a.id);
-        return { agent: a, next: roles.length ? "Call task_claim with one of your roles." : "You can create tasks, list them and relay human approvals." };
+        const { name: factoryName, folder } = engine.describe({ sweep: false });
+        const factory = { name: factoryName, folder };
+        const where = `You are on factory "${factory.name}" in ${factory.folder}.`;
+        return {
+          agent: a,
+          factory,
+          next: `${where} ${roles.length ? "Call task_claim with one of your roles." : "You can create tasks, list them and relay human approvals."}`,
+        };
       }),
   );
 
