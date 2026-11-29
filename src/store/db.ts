@@ -104,8 +104,15 @@ export function openDb(path: string): Db {
 }
 
 /** Opens an existing store for reading only: no schema changes, no writes. */
+/** How long a read waits when the server is writing or checkpointing, instead of failing with SQLITE_BUSY. */
+export const READ_BUSY_TIMEOUT_MS = 2000;
+
 export function openDbReadOnly(path: string): Db {
-  return new DatabaseSync(path, { readOnly: true });
+  const db = new DatabaseSync(path, { readOnly: true });
+  // A PRAGMA, not the constructor option, so it works on every Node version with node:sqlite.
+  // It changes only this connection, never the file.
+  db.exec(`PRAGMA busy_timeout = ${READ_BUSY_TIMEOUT_MS}`);
+  return db;
 }
 
 /** Adds columns introduced after 0.1 to existing databases. */
