@@ -253,7 +253,8 @@ One local server process serves MCP (Streamable HTTP on `127.0.0.1`) and the UI.
 | `agent_register(name, roles[], claude_session_id?)` | agent | Opens a session; returns an agent id used in every later call. Claude Code sessions may pass their own session id so tinyfab measures their cost |
 | `factory_describe()` | any | Stations, roles, checks (holdout details hidden), current counts |
 | `factory_update(patch, reason)` | any | Proposes an edit to `factory.yaml`; validated, written, logged as an event |
-| `task_create(brief, station?, priority?, found_in?)` | any | Adds a task (default: first station). `found_in` links work found while doing another task; such a task starts at the first station |
+| `task_create(brief, station?, priority?, found_in?)` | any | Adds a task at the first station; any other `station` is refused, so every new task meets the first gate. `found_in` links work found while doing another task |
+| `task_create_at(brief, station, note?, priority?)` | human via agent | Adds a task at any station, past earlier gates |
 | `task_list(filter)` | any | Tasks by station, state, role |
 | `task_claim(role, wait_seconds?)` | agent | Claims the next queued task its role can work; returns task, station instructions, guides, previous attempts and failure feedback. With `wait_seconds` (max 300) the call waits for work instead of returning null; the lease starts when the task is handed over |
 | `task_heartbeat(task_id)` | agent | Renews the lease |
@@ -268,7 +269,7 @@ One local server process serves MCP (Streamable HTTP on `127.0.0.1`) and the UI.
 | `task_cancel(task_id, reason)` | any | Cancels a task |
 | `trace_get(task_id)` | any | Full event history of a task |
 
-**Human actions over MCP.** `task_approve`, `task_reject` and `task_unblock` are recorded with `actor: human` and the agent session that relayed them. Decision: these three tools must stay on "ask every time" in the agent's permission settings, so each approval is a human click. `tinyfab mcp-config` prints the permission snippet next to the connection snippet, and `tinyfab serve` warns once at startup. tinyfab itself cannot prove a human was behind the call; a one-time code per gate may come later as an option.
+**Human actions over MCP.** `task_approve`, `task_reject`, `task_unblock` and `task_create_at` are recorded with `actor: human` and the agent session that relayed them. Agents can only create tasks at the first station (`task_create`); placing a task at a later station is `task_create_at`, a human action, so no agent can skip the first gate. Decision: these tools (and `factory_update`) must stay on "ask every time" in the agent's permission settings, so each approval is a human click. `tinyfab mcp-config` prints the permission snippet next to the connection snippet, and `tinyfab serve` warns once at startup. tinyfab itself cannot prove a human was behind the call; a one-time code per gate may come later as an option.
 
 ### 6.2 Resources
 

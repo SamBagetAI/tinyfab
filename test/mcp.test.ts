@@ -39,7 +39,7 @@ describe("MCP server: three agents run the content factory", () => {
     const tools = (await writer.listTools()).tools.map((t) => t.name).sort();
     expect(tools).toEqual([
       "agent_register", "check_claim", "check_report", "factory_describe", "factory_update", "failure_tag", "task_approve", "task_cancel", "task_claim",
-      "task_create", "task_get", "task_heartbeat", "task_list", "task_reject", "task_release",
+      "task_create", "task_create_at", "task_get", "task_heartbeat", "task_list", "task_reject", "task_release",
       "task_submit", "task_unblock", "trace_get",
     ]);
 
@@ -111,7 +111,7 @@ describe("MCP server: three agents run the content factory", () => {
     running = await startServer(makeEngine(tempProject()), 0);
     const writer = await connect(running.port);
     await call(writer, "agent_register", { name: "writer-1", roles: ["writer"] });
-    const parent = await call(writer, "task_create", { brief: "Post about factories", station: "draft" });
+    const parent = await call(writer, "task_create_at", { brief: "Post about factories", station: "draft" });
     const claim = await call(writer, "task_claim", { role: "writer" });
     expect(claim.new_work).toContain(`found_in: ${parent.id}`);
 
@@ -120,6 +120,30 @@ describe("MCP server: three agents run the content factory", () => {
     expect(await call(writer, "task_create", { brief: "x", found_in: 999 })).toHaveProperty("error");
     const detail = await call(writer, "task_get", { task_id: parent.id });
     expect(detail.follow_ups).toMatchObject([{ id: child.id, state: "awaiting_approval" }]);
+  });
+
+  it("refuses task_create past the first station; task_create_at places it as a human action", async () => {
+    const engine = makeEngine(tempProject());
+    running = await startServer(engine, 0);
+    const agent = await connect(running.port);
+    await call(agent, "agent_register", { name: "sam" });
+
+    const refused = await call(agent, "task_create", { brief: "Skip the brief gate", station: "draft" });
+    expect(refused.error).toMatch(/Agents can only create tasks at the first station \("brief"\)/);
+    expect(refused.error).toContain("task_create_at");
+    expect(engine.listTasks()).toEqual([]);
+
+    // The first station by name still works, for older clients.
+    expect(await call(agent, "task_create", { brief: "At the start", station: "brief" })).toMatchObject({ station: "brief" });
+
+    const placed = await call(agent, "task_create_at", { brief: "Already briefed", station: "draft", note: "brief agreed in chat" });
+    expect(placed).toMatchObject({ station: "draft", state: "queued" });
+    const created = engine.trace(placed.id).find((ev) => ev.type === "task_created")!;
+    expect(created.actor).toBe("human(via sam)");
+    expect(created.payload).toMatchObject({ station: "draft", note: "brief agreed in chat" });
+
+    const tool = (await agent.listTools()).tools.find((t) => t.name === "task_create_at")!;
+    expect(tool.description).toMatch(/^HUMAN ACTION\./);
   });
 });
 
@@ -147,7 +171,7 @@ describe("MCP server: claims that wait for work", () => {
     const waiting = call(writer, "task_claim", { role: "writer", wait_seconds: 10 });
     await untilTrue(() => listenerCount(engine) === baseline + 1);
     clock += 60_000;
-    const t = await call(human, "task_create", { brief: "Note to beta users", station: "draft" });
+    const t = await call(human, "task_create_at", { brief: "Note to beta users", station: "draft" });
     const started = Date.now();
     const claim = await waiting;
     expect(Date.now() - started).toBeLessThan(1000);
@@ -195,10 +219,10 @@ describe("MCP server: claims that wait for work", () => {
     const wb = call(b, "task_claim", { role: "writer", wait_seconds: 10 }).then((r) => (results.b = r));
     await untilTrue(() => listenerCount(engine) === baseline + 2);
 
-    const t1 = await call(human, "task_create", { brief: "First", station: "draft" });
+    const t1 = await call(human, "task_create_at", { brief: "First", station: "draft" });
     await untilTrue(() => Object.keys(results).length === 1);
     expect(listenerCount(engine)).toBe(baseline + 1);
-    const t2 = await call(human, "task_create", { brief: "Second", station: "draft" });
+    const t2 = await call(human, "task_create_at", { brief: "Second", station: "draft" });
     await Promise.all([wa, wb]);
     expect([results.a!.task.id, results.b!.task.id].sort()).toEqual([t1.id, t2.id]);
     expect(results.a!.task.claimed_by).not.toBe(results.b!.task.claimed_by);
@@ -215,7 +239,7 @@ describe("MCP server: claims that wait for work", () => {
     await call(reviewer, "agent_register", { name: "reviewer-1", roles: ["reviewer"] });
     await call(human, "agent_register", { name: "sam" });
 
-    const t = await call(human, "task_create", { brief: "Note to beta users", station: "draft" });
+    const t = await call(human, "task_create_at", { brief: "Note to beta users", station: "draft" });
     await call(writer, "task_claim", { role: "writer" });
 
     const baseline = listenerCount(engine);
@@ -256,7 +280,7 @@ describe("MCP server: claims that wait for work", () => {
     await pending;
     await untilTrue(() => listenerCount(engine) === baseline);
 
-    const t = await call(human, "task_create", { brief: "Nobody is waiting", station: "draft" });
+    const t = await call(human, "task_create_at", { brief: "Nobody is waiting", station: "draft" });
     expect((await call(human, "task_get", { task_id: t.id })).task.state).toBe("queued");
   });
 
@@ -271,7 +295,7 @@ describe("MCP server: claims that wait for work", () => {
     await call(second, "agent_register", { name: "writer-2", roles: ["writer"] });
     await call(human, "agent_register", { name: "sam" });
 
-    const t = await call(human, "task_create", { brief: "Note to beta users", station: "draft" });
+    const t = await call(human, "task_create_at", { brief: "Note to beta users", station: "draft" });
     await call(first, "task_claim", { role: "writer" });
     const baseline = listenerCount(engine);
     const waiting = call(second, "task_claim", { role: "writer", wait_seconds: 10 });
@@ -325,7 +349,7 @@ describe("MCP server: a session that ends frees its work", () => {
     const { human, port } = await setup();
     const first = await connect(port);
     await call(first, "agent_register", { name: "writer-1", roles: ["writer"] });
-    const t = await call(human, "task_create", { brief: "Note to beta users", station: "draft" });
+    const t = await call(human, "task_create_at", { brief: "Note to beta users", station: "draft" });
     expect((await call(first, "task_claim", { role: "writer" })).task.id).toBe(t.id);
 
     await (first.transport as StreamableHTTPClientTransport).terminateSession();
@@ -348,7 +372,7 @@ describe("MCP server: a session that ends frees its work", () => {
     const { human, port } = await setup(50);
     const writer = await connect(port);
     await call(writer, "agent_register", { name: "writer-1", roles: ["writer"] });
-    const t = await call(human, "task_create", { brief: "Note to beta users", station: "draft" });
+    const t = await call(human, "task_create_at", { brief: "Note to beta users", station: "draft" });
     await call(writer, "task_claim", { role: "writer" });
     // Give the client's GET event stream time to open, so its drop is a sign of a dead client.
     await new Promise((r) => setTimeout(r, 100));
@@ -366,7 +390,7 @@ describe("MCP server: a session that ends frees its work", () => {
     const { human, port } = await setup(400);
     const { client: writer, streams } = await connectDroppable(port);
     await call(writer, "agent_register", { name: "writer-1", roles: ["writer"] });
-    const t = await call(human, "task_create", { brief: "Note to beta users", station: "draft" });
+    const t = await call(human, "task_create_at", { brief: "Note to beta users", station: "draft" });
     await call(writer, "task_claim", { role: "writer" });
 
     streams.at(-1)!.abort();
@@ -384,7 +408,7 @@ describe("MCP server: a session that ends frees its work", () => {
     await call(writer, "agent_register", { name: "writer-1", roles: ["writer", "reviewer"] });
     await call(r1, "agent_register", { name: "reviewer-1", roles: ["reviewer"] });
     await call(r2, "agent_register", { name: "reviewer-2", roles: ["reviewer"] });
-    const t = await call(human, "task_create", { brief: "Note to beta users", station: "draft" });
+    const t = await call(human, "task_create_at", { brief: "Note to beta users", station: "draft" });
     await call(writer, "task_claim", { role: "writer" });
     await call(writer, "task_submit", { task_id: t.id, outputs: { text: "Short and true.", sources: "changelog" } });
     const j = await call(r1, "check_claim", {});
@@ -405,7 +429,7 @@ describe("MCP server: a session that ends frees its work", () => {
     await call(idle, "agent_register", { name: "writer-idle", roles: ["writer"] });
     const writer = await connect(port);
     await call(writer, "agent_register", { name: "writer-1", roles: ["writer"] });
-    const t = await call(human, "task_create", { brief: "Note to beta users", station: "draft" });
+    const t = await call(human, "task_create_at", { brief: "Note to beta users", station: "draft" });
     await call(writer, "task_claim", { role: "writer" });
     const before = (await call(human, "trace_get", { task_id: t.id })).length;
 

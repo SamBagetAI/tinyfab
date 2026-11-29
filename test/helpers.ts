@@ -25,3 +25,15 @@ export function makeEngine(root: string, now?: () => Date) {
   const db = openDb(":memory:");
   return new Engine({ root, factory: loadFactory(root), db, now });
 }
+
+const humans = new WeakMap<Engine, string>();
+
+/** Places a task at a later station as a human would (task_create_at), relayed by an agent named "sam". */
+export function createAt(e: Engine, brief: string, station: string, priority = 0) {
+  let via = humans.get(e);
+  if (!via) {
+    via = e.registerAgent("sam", []).id;
+    humans.set(e, via);
+  }
+  return e.createTaskAt(brief, station, undefined, via, priority);
+}
