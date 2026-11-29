@@ -494,7 +494,7 @@ describe("scripts/mcp-call.mjs: never reaches a factory by accident", () => {
     const engine = makeEngine(root);
     running = await startServer(engine, 0);
     const url = `http://127.0.0.1:${running.port}/mcp`;
-    const r = await mcpCall(["--url", url, "--factory", "content", "tester", "[]", "task_create", JSON.stringify({ brief: "Note", station: "draft" })]);
+    const r = await mcpCall(["--url", url, "--factory", "content", "tester", "[]", "task_create", JSON.stringify({ brief: "Note" })]);
     expect(r.code).toBe(0);
     expect(r.stderr.startsWith(`# factory content in ${resolve(root)} at ${url}`)).toBe(true);
     expect(r.stdout).toContain("# task_create\n");
