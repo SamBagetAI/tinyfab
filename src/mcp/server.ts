@@ -33,14 +33,23 @@ function fail(e: unknown): Result {
   return { content: [{ type: "text", text: msg }], isError: true };
 }
 
+/** The MCP server of one session, plus what to do when that session ends. */
+export type SessionServer = McpServer & {
+  /** Returns the work held by every agent registered in this session to the queue. Runs once. */
+  closeSession(reason: string): void;
+};
+
 /**
  * One MCP server per client session. The session remembers which agent registered,
  * so the agent id never has to travel in tool arguments.
  */
-export function createSessionServer(engine: Engine): McpServer {
+export function createSessionServer(engine: Engine): SessionServer {
   const server = new McpServer({ name: "tinyfab", version: VERSION });
   let agentId: string | null = null;
   let agentName = "unregistered";
+  // A session may register more than once; each id can hold work when the session ends.
+  const registered: string[] = [];
+  let closed = false;
 
   const needAgent = (): string => {
     if (!agentId) throw new EngineError("Call agent_register first (name + roles) in this session.");
@@ -91,6 +100,7 @@ export function createSessionServer(engine: Engine): McpServer {
         const a = engine.registerAgent(name, roles);
         agentId = a.id;
         agentName = a.name;
+        registered.push(a.id);
         return { agent: a, next: roles.length ? "Call task_claim with one of your roles." : "You can create tasks, list them and relay human approvals." };
       }),
   );
@@ -291,5 +301,11 @@ export function createSessionServer(engine: Engine): McpServer {
     ({ task_id }) => run(() => engine.trace(task_id)),
   );
 
-  return server;
+  return Object.assign(server, {
+    closeSession(reason: string) {
+      if (closed) return;
+      closed = true;
+      if (registered.length) engine.sessionClosed(registered, reason);
+    },
+  });
 }

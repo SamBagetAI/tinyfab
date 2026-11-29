@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { EngineError, type Engine } from "./engine/engine.js";
-import { createSessionServer, VERSION } from "./mcp/server.js";
+import { createSessionServer, type SessionServer, VERSION } from "./mcp/server.js";
 import { statusText } from "./status.js";
 
 export interface RunningServer {
@@ -24,41 +24,95 @@ const STATIC: Record<string, [file: string, type: string]> = {
   "/ant-mark.svg": ["ant-mark.svg", "image/svg+xml"],
 };
 
+export interface ServerOptions {
+  /**
+   * How long a session may stay with no open connection, after its event stream was open once,
+   * before tinyfab ends it and returns its claimed work to the queue. Default 60 s.
+   */
+  sessionGraceMs?: number;
+}
+
+/** Default grace before a session whose connections all dropped is ended. */
+export const SESSION_GRACE_MS = 60_000;
+
+type LiveSession = {
+  transport: StreamableHTTPServerTransport;
+  session: SessionServer;
+  /** Requests of this session still open, including its standing GET event stream. */
+  open: number;
+  /** The client opened its GET event stream at least once, so dropping it means something. */
+  streamSeen: boolean;
+  grace: NodeJS.Timeout | null;
+};
+
 /**
  * One local process: MCP over Streamable HTTP at /mcp, a read-only JSON API at /api,
  * a live event stream at /api/stream and the UI at /. Nothing outside /mcp can change state.
  */
-export async function startServer(engine: Engine, port: number, host = "127.0.0.1"): Promise<RunningServer> {
-  const transports = new Map<string, StreamableHTTPServerTransport>();
+export async function startServer(engine: Engine, port: number, host = "127.0.0.1", opts: ServerOptions = {}): Promise<RunningServer> {
+  const sessions = new Map<string, LiveSession>();
   const streams = new Set<ServerResponse>();
   const allowedHosts = [`127.0.0.1:${port}`, `localhost:${port}`];
+  const graceMs = opts.sessionGraceMs ?? SESSION_GRACE_MS;
+  // On shutdown, sessions close without releasing work: a restart keeps claims and leases decide.
+  let shuttingDown = false;
+
+  /** Ends a session once: forgets it and, unless the server is stopping, frees the work it held. */
+  const endSession = (id: string, reason: string) => {
+    const live = sessions.get(id);
+    if (!live) return;
+    sessions.delete(id);
+    if (live.grace) clearTimeout(live.grace);
+    if (!shuttingDown) live.session.closeSession(reason);
+  };
+
+  /** Counts open requests per session; when none is left after the stream was seen, starts the grace. */
+  const track = (id: string, req: IncomingMessage, res: ServerResponse) => {
+    const live = sessions.get(id);
+    if (!live) return;
+    if (live.grace) clearTimeout(live.grace);
+    live.grace = null;
+    live.open++;
+    if (req.method === "GET") live.streamSeen = true;
+    res.once("close", () => {
+      live.open--;
+      if (live.open > 0 || !live.streamSeen || shuttingDown || sessions.get(id) !== live) return;
+      live.grace = setTimeout(() => {
+        endSession(id, "connection lost");
+        live.transport.close().catch(() => {});
+      }, graceMs);
+      live.grace.unref();
+    });
+  };
 
   const handleMcp = async (req: IncomingMessage, res: ServerResponse) => {
     const sid = req.headers["mcp-session-id"];
     const sessionId = Array.isArray(sid) ? sid[0] : sid;
     const body = req.method === "POST" ? await readJson(req) : undefined;
 
-    let transport = sessionId ? transports.get(sessionId) : undefined;
+    let transport = sessionId ? sessions.get(sessionId)?.transport : undefined;
     if (!transport) {
       if (req.method !== "POST" || sessionId || !isInitializeRequest(body)) {
         return send(res, 400, { jsonrpc: "2.0", error: { code: -32000, message: "No valid session. Send an initialize request first." }, id: null });
       }
+      const session = createSessionServer(engine);
       const created: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({
         sessionIdGenerator: () => randomUUID(),
         enableDnsRebindingProtection: true,
         allowedHosts,
         onsessioninitialized: (id) => {
-          transports.set(id, created);
+          sessions.set(id, { transport: created, session, open: 0, streamSeen: false, grace: null });
         },
-        onsessionclosed: (id) => {
-          transports.delete(id);
-        },
+        // The client ended its session (HTTP DELETE): free its work at once.
+        onsessionclosed: (id) => endSession(id, "terminated"),
       });
       created.onclose = () => {
-        if (created.sessionId) transports.delete(created.sessionId);
+        if (created.sessionId) endSession(created.sessionId, "closed");
       };
-      await createSessionServer(engine).connect(created);
+      await session.connect(created);
       transport = created;
+    } else if (sessionId) {
+      track(sessionId, req, res);
     }
     await transport.handleRequest(req, res, body);
   };
@@ -122,11 +176,16 @@ export async function startServer(engine: Engine, port: number, host = "127.0.0.
     server,
     port: actual,
     close: async () => {
+      shuttingDown = true;
       off();
       clearInterval(ping);
       for (const s of streams) s.end();
       streams.clear();
-      for (const t of transports.values()) await t.close().catch(() => {});
+      for (const live of [...sessions.values()]) {
+        if (live.grace) clearTimeout(live.grace);
+        await live.transport.close().catch(() => {});
+      }
+      sessions.clear();
       server.closeAllConnections?.();
       await new Promise<void>((r) => server.close(() => r()));
     },

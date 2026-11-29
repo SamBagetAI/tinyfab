@@ -72,6 +72,7 @@ States: `queued`, `working`, `checking`, `awaiting_approval`, `blocked`, `done`,
 
 - `done` at the last station means **ready**. For content it reads "ready to publish". tinyfab stops there.
 - A claim has a lease (default 30 min). Agents renew it with a heartbeat; an expired lease returns the task to `queued`.
+- When the session holding a claim ends (DELETE at once, or 60 s with no open connection), its tasks return to `queued` and its judge checks to pending, with a `session_closed` event.
 - `on_fail` decides what happens after a failed check: retry at the same station (with the failure feedback attached), send back to an earlier station, or block.
 
 ## 5. The factory file
