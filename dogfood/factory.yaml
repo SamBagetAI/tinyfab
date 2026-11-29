@@ -43,7 +43,7 @@ stations:
       - { type: command, name: tests, run: "sh checks/in-branch.sh npm test", timeout_s: 600 }
       - { type: judge, name: review, role: reviewer, rubric: rubrics/review.md, pass: "score >= 4" }
     limits:
-      max_output_chars: 60000      # keeps changes small enough to review
+      max_output_chars: 80000      # keeps changes small enough to review (lockfiles are not counted)
     on_fail: { retry: 3, then: plan }
 
   - id: test

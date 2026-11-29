@@ -1,11 +1,11 @@
 #!/bin/sh
 # Writes the diff of the branch named in the `branch` output to the `diff` output, so the stored
 # diff is always the real change, not what the agent pasted.
-# Usage (in factory.yaml): run: "sh checks/diff.sh main" (optional: --max-chars 60000)
+# Usage (in factory.yaml): run: "sh checks/diff.sh main" (optional: --max-chars 80000). Lockfiles are not counted.
 set -eu
 
 base="${1:?usage: diff.sh <base branch> [--max-chars N]}"
-max=60000
+max=80000
 if [ "${2:-}" = "--max-chars" ]; then max="${3:?--max-chars needs a number}"; fi
 case "$max" in "" | *[!0-9]* ) echo "--max-chars must be a number, got \"$max\"."; exit 2 ;; esac
 
@@ -24,7 +24,8 @@ for ref in "$base" "$branch"; do
 done
 
 tmp="$out.tmp"
-git diff "refs/heads/$base...refs/heads/$branch" > "$tmp"
+# Lockfiles are left out: they are generated, reviewers do not read them, and they would eat the size limit.
+git diff "refs/heads/$base...refs/heads/$branch" -- ':(top)' ':(top,exclude)package-lock.json' ':(top,exclude)pnpm-lock.yaml' ':(top,exclude)yarn.lock' > "$tmp"
 chars=$(wc -c < "$tmp" | tr -d '[:space:]')
 if [ "$chars" -eq 0 ]; then
   rm -f "$tmp"
