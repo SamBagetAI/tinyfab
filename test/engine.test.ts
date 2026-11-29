@@ -138,6 +138,47 @@ describe("engine: content factory end to end", () => {
     expect(e.trace(t.id).some((x) => x.type === "check_lease_expired")).toBe(true);
   });
 
+  it("sessionClosed frees the tasks and judge checks of every agent id from one session", async () => {
+    const e = makeEngine(tempProject());
+    const w1 = e.registerAgent("w1", ["writer"]);
+    const w2 = e.registerAgent("w2", ["writer"]);
+    const r1 = e.registerAgent("r1", ["reviewer"]);
+    const r2 = e.registerAgent("r2", ["reviewer"]);
+    const other = e.registerAgent("other", ["writer"]);
+    const judged = e.createTask("x", "judged", "draft");
+    e.claim(w1.id, "writer");
+    await e.submit(w1.id, judged.id, { text: SHORT, sources: "s" });
+    const j = e.claimCheck(r1.id)!;
+    const t1 = e.createTask("x", "one", "draft");
+    const t2 = e.createTask("x", "two", "draft");
+    const t3 = e.createTask("x", "three", "draft");
+    expect(e.claim(w2.id, "writer")!.task.id).toBe(t1.id);
+    expect(e.claim(r1.id, "reviewer")).toBeNull();
+    // One session registered as w2 and then as r1; it also claimed a second task as w2.
+    expect(e.claim(w2.id, "writer")!.task.id).toBe(t2.id);
+    expect(e.claim(other.id, "writer")!.task.id).toBe(t3.id);
+
+    const before = e.trace(t3.id).length;
+    expect(e.sessionClosed([w2.id, r1.id, w2.id], "terminated")).toEqual({ tasks: [t1.id, t2.id], checks: [j.check.id] });
+    for (const id of [t1.id, t2.id]) {
+      const d = e.getTask(id);
+      expect(d.task.state).toBe("queued");
+      expect(d.task.feedback).toMatch(/session closed/);
+      expect(d.attempts.at(-1)!.status).toBe("session_closed");
+      expect(e.trace(id).at(-1)).toMatchObject({ type: "session_closed", actor: "system" });
+    }
+    expect(e.getTask(t3.id).task.state).toBe("working");
+    expect(e.trace(t3.id)).toHaveLength(before);
+    expect(e.trace(judged.id).some((x) => x.type === "check_session_closed")).toBe(true);
+    expect(e.claimCheck(r2.id)!.check.id).toBe(j.check.id);
+    // The next claim is attempt 2: the closed attempt counts like an expired lease.
+    expect(e.claim(other.id, "writer")!.attempt.n).toBe(2);
+    // Nothing claimed: no events, nothing freed.
+    const events = e.recentEvents().length;
+    expect(e.sessionClosed([w1.id], "closed")).toEqual({ tasks: [], checks: [] });
+    expect(e.recentEvents()).toHaveLength(events);
+  });
+
   it("cancelling a task closes its open checks", async () => {
     const e = makeEngine(tempProject());
     const w = e.registerAgent("w", ["writer"]);

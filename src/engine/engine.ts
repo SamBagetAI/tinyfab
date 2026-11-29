@@ -858,6 +858,36 @@ export class Engine {
     }
   }
 
+  /**
+   * An agent's MCP session ended (it closed, or its connection dropped and did not come back).
+   * Its working tasks go back to the queue and its claimed judge checks back to pending, like an
+   * expired lease, with attempts and history kept. Agents with nothing claimed write no event.
+   */
+  sessionClosed(agentIds: string[], reason: string) {
+    const released: { tasks: number[]; checks: number[] } = { tasks: [], checks: [] };
+    for (const agentId of new Set(agentIds)) {
+      const checks = this.db
+        .prepare("SELECT c.id, c.name, a.task_id FROM checks c JOIN attempts a ON a.id = c.attempt_id WHERE c.status = 'claimed' AND c.run_by = ?")
+        .all(agentId) as { id: number; name: string; task_id: number }[];
+      for (const c of checks) {
+        this.db.prepare("UPDATE checks SET status = 'pending', run_by = NULL, lease_until = NULL WHERE id = ?").run(c.id);
+        this.event(c.task_id, "check_session_closed", "system", { check: c.name, check_id: c.id, agent_id: agentId, reason });
+        released.checks.push(c.id);
+      }
+      const tasks = this.db.prepare("SELECT id, station FROM tasks WHERE state = 'working' AND claimed_by = ?").all(agentId) as {
+        id: number;
+        station: string;
+      }[];
+      for (const t of tasks) {
+        this.endAttempt(t.id, t.station, "session_closed");
+        this.setState(t.id, "queued", "Previous attempt's session closed without a submit.");
+        this.event(t.id, "session_closed", "system", { agent_id: agentId, reason });
+        released.tasks.push(t.id);
+      }
+    }
+    return released;
+  }
+
   private ownedWorking(agentId: string, taskId: number): TaskRow {
     this.sweep();
     this.agent(agentId);

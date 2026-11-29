@@ -287,3 +287,137 @@ describe("MCP server: claims that wait for work", () => {
     expect(trace.map((e: { type: string }) => e.type)).toContain("lease_expired");
   });
 });
+
+describe("MCP server: a session that ends frees its work", () => {
+  /** A client whose standing GET event stream the test can cut, as a dropped connection would. */
+  async function connectDroppable(port: number, reconnectMs = 20) {
+    const streams: AbortController[] = [];
+    const droppingFetch: typeof fetch = (input, init) => {
+      if (init?.method !== "GET") return fetch(input, init);
+      const cut = new AbortController();
+      streams.push(cut);
+      init.signal?.addEventListener("abort", () => cut.abort());
+      return fetch(input, { ...init, signal: cut.signal });
+    };
+    const client = new Client({ name: "test", version: "0" });
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
+        fetch: droppingFetch,
+        reconnectionOptions: { initialReconnectionDelay: reconnectMs, maxReconnectionDelay: reconnectMs, reconnectionDelayGrowFactor: 1, maxRetries: 5 },
+      }),
+    );
+    clients.push(client);
+    await untilTrue(() => streams.length > 0);
+    return { client, streams };
+  }
+
+  async function setup(sessionGraceMs = 60_000) {
+    const engine = makeEngine(tempProject());
+    running = await startServer(engine, 0, "127.0.0.1", { sessionGraceMs });
+    const human = await connect(running.port);
+    await call(human, "agent_register", { name: "sam" });
+    return { engine, human, port: running.port };
+  }
+
+  const state = async (human: Client, id: number) => (await call(human, "task_get", { task_id: id })).task.state as string;
+
+  it("a terminated session returns its task to the queue at once, and another writer takes attempt 2", async () => {
+    const { human, port } = await setup();
+    const first = await connect(port);
+    await call(first, "agent_register", { name: "writer-1", roles: ["writer"] });
+    const t = await call(human, "task_create", { brief: "Note to beta users", station: "draft" });
+    expect((await call(first, "task_claim", { role: "writer" })).task.id).toBe(t.id);
+
+    await (first.transport as StreamableHTTPClientTransport).terminateSession();
+    await first.close();
+
+    expect(await state(human, t.id)).toBe("queued");
+    const detail = await call(human, "task_get", { task_id: t.id });
+    expect(detail.attempts.at(-1).status).toBe("session_closed");
+    const trace = await call(human, "trace_get", { task_id: t.id });
+    expect(trace.at(-1)).toMatchObject({ type: "session_closed", actor: "system" });
+
+    const second = await connect(port);
+    await call(second, "agent_register", { name: "writer-2", roles: ["writer"] });
+    const claim = await call(second, "task_claim", { role: "writer" });
+    expect(claim.task.id).toBe(t.id);
+    expect(claim.attempt.n).toBe(2);
+  });
+
+  it("a client that only closes (no DELETE) loses its claim after the grace", async () => {
+    const { human, port } = await setup(50);
+    const writer = await connect(port);
+    await call(writer, "agent_register", { name: "writer-1", roles: ["writer"] });
+    const t = await call(human, "task_create", { brief: "Note to beta users", station: "draft" });
+    await call(writer, "task_claim", { role: "writer" });
+    // Give the client's GET event stream time to open, so its drop is a sign of a dead client.
+    await new Promise((r) => setTimeout(r, 100));
+    expect(await state(human, t.id)).toBe("working");
+
+    await writer.close();
+    const deadline = Date.now() + 3000;
+    while ((await state(human, t.id)) !== "queued" && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+    expect(await state(human, t.id)).toBe("queued");
+    const trace = await call(human, "trace_get", { task_id: t.id });
+    expect(trace.at(-1)).toMatchObject({ type: "session_closed", payload: { reason: "connection lost" } });
+  });
+
+  it("a dropped event stream that comes back within the grace keeps the claim", async () => {
+    const { human, port } = await setup(400);
+    const { client: writer, streams } = await connectDroppable(port);
+    await call(writer, "agent_register", { name: "writer-1", roles: ["writer"] });
+    const t = await call(human, "task_create", { brief: "Note to beta users", station: "draft" });
+    await call(writer, "task_claim", { role: "writer" });
+
+    streams.at(-1)!.abort();
+    await untilTrue(() => streams.length > 1);
+    await new Promise((r) => setTimeout(r, 600));
+    expect(await state(human, t.id)).toBe("working");
+    expect((await call(writer, "task_heartbeat", { task_id: t.id })).lease_until).toBeTruthy();
+  });
+
+  it("a reviewer whose session ends hands its judge check to another reviewer, never to the writer", async () => {
+    const { human, port } = await setup();
+    const writer = await connect(port);
+    const r1 = await connect(port);
+    const r2 = await connect(port);
+    await call(writer, "agent_register", { name: "writer-1", roles: ["writer", "reviewer"] });
+    await call(r1, "agent_register", { name: "reviewer-1", roles: ["reviewer"] });
+    await call(r2, "agent_register", { name: "reviewer-2", roles: ["reviewer"] });
+    const t = await call(human, "task_create", { brief: "Note to beta users", station: "draft" });
+    await call(writer, "task_claim", { role: "writer" });
+    await call(writer, "task_submit", { task_id: t.id, outputs: { text: "Short and true.", sources: "changelog" } });
+    const j = await call(r1, "check_claim", {});
+    expect((await call(r2, "check_claim", {})).check).toBeNull();
+
+    await (r1.transport as StreamableHTTPClientTransport).terminateSession();
+    await r1.close();
+
+    expect((await call(writer, "check_claim", {})).check).toBeNull();
+    expect((await call(r2, "check_claim", {})).check.id).toBe(j.check.id);
+    const trace = await call(human, "trace_get", { task_id: t.id });
+    expect(trace.map((e: { type: string }) => e.type)).toContain("check_session_closed");
+  });
+
+  it("a session with no claims writes no task events, and stopping the server keeps claims", async () => {
+    const { engine, human, port } = await setup(50);
+    const idle = await connect(port);
+    await call(idle, "agent_register", { name: "writer-idle", roles: ["writer"] });
+    const writer = await connect(port);
+    await call(writer, "agent_register", { name: "writer-1", roles: ["writer"] });
+    const t = await call(human, "task_create", { brief: "Note to beta users", station: "draft" });
+    await call(writer, "task_claim", { role: "writer" });
+    const before = (await call(human, "trace_get", { task_id: t.id })).length;
+
+    await (idle.transport as StreamableHTTPClientTransport).terminateSession();
+    await idle.close();
+    expect((await call(human, "trace_get", { task_id: t.id })).length).toBe(before);
+
+    await running!.close();
+    running = undefined;
+    await new Promise((r) => setTimeout(r, 150));
+    const task = engine.getTask(t.id).task;
+    expect(task.state).toBe("working");
+    expect(engine.trace(t.id).some((e) => e.type === "session_closed")).toBe(false);
+  });
+});

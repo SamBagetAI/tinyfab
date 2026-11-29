@@ -188,6 +188,28 @@ For the reviewer, use `check_claim` with `wait_seconds: 300` and `check_report` 
   `"timeout": 600000` on the tinyfab server in `.mcp.json`.
 - Cancelling the call or closing the session ends the wait and leaves nothing behind.
 
+### When a session ends while it holds work
+
+A claimed task or judge check belongs to the session that claimed it. When that session ends,
+tinyfab gives the work back instead of leaving it stuck until the lease runs out:
+
+- The client ends its session (HTTP DELETE, `terminateSession()` in the MCP SDK): its working tasks
+  go back to `queued` and its claimed judge checks back to pending at once.
+- The client's process exits or its connection drops: once the session has no open connection left
+  (its standing event stream included) for 60 s, tinyfab ends it and frees its work the same way. A
+  reconnect within those 60 s keeps the claim (the MCP SDK reopens a dropped stream on its own).
+
+The attempt ends with status `session_closed` and counts like an expired lease; the next agent gets
+the feedback "Previous attempt's session closed without a submit." The task's timeline shows a
+`session_closed` event (`check_session_closed` for a judge check) with the reason: `terminated`,
+`closed` or `connection lost`. Stopping the tinyfab server frees nothing: after a restart the
+claims and leases stand as before.
+
+Agents should still call `task_heartbeat` on long work. A client that never opens the event stream
+and never sends DELETE is not noticed when it goes away; its work comes back when the lease ends. A
+living agent whose connection is gone for over 60 s (a laptop asleep) loses its claim: its submit is
+refused with "not claimed by you", and it claims again.
+
 ## The UI
 
 `http://127.0.0.1:4317/`, read-only and live. **Board**: a column per station, what needs you and
