@@ -1,0 +1,63 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { Engine } from "../src/engine/engine.js";
+import { loadFactory } from "../src/factory/schema.js";
+import { main, status } from "../src/main.js";
+import { statusText } from "../src/status.js";
+import { openDb } from "../src/store/db.js";
+import { tempProject } from "./helpers.js";
+
+function fileEngine(root: string, now?: () => Date) {
+  const db = openDb(join(root, ".tinyfab", "tinyfab.db"));
+  return { db, engine: new Engine({ root, factory: loadFactory(root), db, now }) };
+}
+
+describe("tinyfab status", () => {
+  it("says there are no tasks yet without creating a database", async () => {
+    const root = tempProject();
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    expect(await main(["status", "--dir", root])).toBe(0);
+    const out = log.mock.calls.map((c) => c.join(" ")).join("\n");
+    log.mockRestore();
+    expect(out).toContain('factory "content"');
+    expect(out).toContain("no tasks yet");
+    expect(existsSync(join(root, ".tinyfab", "tinyfab.db"))).toBe(false);
+  });
+
+  it("prints one line per station, the same text as the server page", () => {
+    const root = tempProject();
+    const { db, engine } = fileEngine(root);
+    engine.createTask("x", "first", "draft");
+    engine.createTask("x", "second", "draft");
+    engine.createTask("x", "third");
+    const serverText = statusText(engine);
+    db.close();
+
+    const out = status(root);
+    expect(out).toBe(serverText);
+    expect(out).toMatch(/^brief\s+human\s+awaiting_approval: 1$/m);
+    expect(out).toMatch(/^draft\s+role writer\s+queued: 2$/m);
+    expect(out).toMatch(/^approve\s+human\s+empty$/m);
+  });
+
+  it("writes nothing to the database, even with an expired lease", () => {
+    const root = tempProject();
+    const { db, engine } = fileEngine(root, () => new Date("2020-01-01T00:00:00Z"));
+    const w = engine.registerAgent("w", ["writer"]);
+    engine.createTask("x", "stale", "draft");
+    engine.claim(w.id, "writer"); // lease long expired by now
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    db.close();
+    const dbFile = join(root, ".tinyfab", "tinyfab.db");
+    const before = readFileSync(dbFile);
+
+    expect(status(root)).toMatch(/^draft\s+role writer\s+working: 1$/m);
+
+    expect(readFileSync(dbFile).equals(before)).toBe(true);
+    const check = openDb(dbFile);
+    const events = check.prepare("SELECT type FROM events ORDER BY id").all() as { type: string }[];
+    check.close();
+    expect(events.map((e) => e.type)).not.toContain("lease_expired");
+  });
+});

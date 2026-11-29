@@ -152,8 +152,9 @@ export class Engine {
 
   // ---------- factory ----------
 
-  describe() {
-    this.sweep();
+  /** `sweep: false` keeps this a pure read (no lease expiry, no events). */
+  describe(opts: { sweep?: boolean } = {}) {
+    if (opts.sweep ?? true) this.sweep();
     const counts = this.db
       .prepare("SELECT station, state, COUNT(*) AS n FROM tasks GROUP BY station, state")
       .all() as { station: string; state: string; n: number }[];

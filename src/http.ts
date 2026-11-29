@@ -7,6 +7,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { EngineError, type Engine } from "./engine/engine.js";
 import { createSessionServer, VERSION } from "./mcp/server.js";
+import { statusText } from "./status.js";
 
 export interface RunningServer {
   server: Server;
@@ -128,16 +129,6 @@ export async function startServer(engine: Engine, port: number, host = "127.0.0.
       await new Promise<void>((r) => server.close(() => r()));
     },
   };
-}
-
-function statusText(engine: Engine): string {
-  const d = engine.describe();
-  const lines = [`tinyfab ${VERSION}: factory "${d.name}"`, ""];
-  for (const s of d.stations) {
-    const counts = Object.entries(s.counts).map(([k, v]) => `${k}: ${v}`).join(", ") || "empty";
-    lines.push(`${s.id.padEnd(16)} ${(s.role ? `role ${s.role}` : "human").padEnd(18)} ${counts}`);
-  }
-  return lines.join("\n");
 }
 
 function readJson(req: IncomingMessage): Promise<unknown> {

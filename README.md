@@ -13,6 +13,7 @@ npx tinyfab init --template content   # posts and emails: length script, claims 
 # or: --template dev (issue -> plan -> tested, reviewed branch) or --template blank
 npx tinyfab serve                     # MCP at /mcp, UI at http://127.0.0.1:4317/
 npx tinyfab mcp-config                # how to connect Claude Code (or: mcp-config codex)
+npx tinyfab status                    # task counts per station, server running or not
 ```
 
 Then run one agent session per role:

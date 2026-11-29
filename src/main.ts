@@ -5,7 +5,8 @@ import { Engine } from "./engine/engine.js";
 import { FactoryError, loadFactory, parseFactory } from "./factory/schema.js";
 import { startServer } from "./http.js";
 import { HUMAN_TOOLS, VERSION } from "./mcp/server.js";
-import { openDb } from "./store/db.js";
+import { openDb, openDbReadOnly } from "./store/db.js";
+import { statusText } from "./status.js";
 
 const TEMPLATES = join(dirname(fileURLToPath(import.meta.url)), "..", "templates");
 const DEFAULT_PORT = 4317;
@@ -16,6 +17,7 @@ Usage:
   tinyfab init [--template content|dev|blank]   write factory.yaml and starter files here
   tinyfab serve [--port ${DEFAULT_PORT}]             start the MCP server (and status page)
   tinyfab validate                          check factory.yaml
+  tinyfab status                            print task counts per station (server running or not)
   tinyfab mcp-config [claude|codex]         print how to connect an agent
 
 Options:
@@ -33,6 +35,9 @@ export async function main(argv: string[]): Promise<number> {
       case "validate":
         loadFactory(root);
         console.log("factory.yaml is valid.");
+        return 0;
+      case "status":
+        console.log(status(root));
         return 0;
       case "serve":
         return await serve(root, Number(opts.port ?? DEFAULT_PORT));
@@ -91,6 +96,19 @@ function init(root: string, template: string): number {
   for (const s of skipped) console.log(`  = ${s} (exists, kept)`);
   console.log(`\nNext: edit factory.yaml and the guides, then run "tinyfab serve".`);
   return 0;
+}
+
+/** Reads factory.yaml and the database without writing anything, so it is safe next to a running server. */
+export function status(root: string): string {
+  const factory = loadFactory(root);
+  const dbPath = join(root, ".tinyfab", "tinyfab.db");
+  if (!existsSync(dbPath)) return `tinyfab ${VERSION}: factory "${factory.name}"\n\nno tasks yet`;
+  const db = openDbReadOnly(dbPath);
+  try {
+    return statusText(new Engine({ root, factory, db }), { sweep: false });
+  } finally {
+    db.close();
+  }
 }
 
 async function serve(root: string, port: number): Promise<number> {

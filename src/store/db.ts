@@ -103,6 +103,11 @@ export function openDb(path: string): Db {
   return db;
 }
 
+/** Opens an existing store for reading only: no schema changes, no writes. */
+export function openDbReadOnly(path: string): Db {
+  return new DatabaseSync(path, { readOnly: true });
+}
+
 /** Adds columns introduced after 0.1 to existing databases. */
 function migrate(db: Db) {
   const cols = new Set((db.prepare("PRAGMA table_info(checks)").all() as { name: string }[]).map((c) => c.name));
