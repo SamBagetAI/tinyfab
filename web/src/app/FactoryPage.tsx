@@ -1,0 +1,67 @@
+// Factory (design mock v3): how the line is built. One card per station, joined edge to edge, your
+// desk tinted yellow, then "Shipped"; the meta line, and the versions behind a closed row. Read-only.
+import { useMemo } from "react";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { type FactoryDescription, factoryModel } from "@/lib/factory";
+import { ago } from "@/lib/metrics";
+import { AntMark } from "./AntMark";
+
+export function FactoryPage({ factory, now }: { factory: FactoryDescription | null; now?: number }) {
+  const m = useMemo(() => (factory ? factoryModel(factory, now) : null), [factory, now]);
+  if (!factory || !m) return null;
+  const at = now ?? Date.now();
+  return (
+    <div className="page factory">
+      <h1 className="fx-name">{factory.name}</h1>
+      {factory.description ? <p className="fx-desc">{factory.description}</p> : null}
+      <ol className="fx-flow" aria-label="Stations, in order">
+        {m.cards.map((c) => (
+          <li key={c.num} className={`fx-st${c.desk ? " desk" : ""}`}>
+            <h2>
+              {c.num} {c.title}
+            </h2>
+            <div className="role">
+              {c.role ? <AntMark /> : null}
+              {c.who}
+            </div>
+            <ul>
+              {c.items.map((it) => (
+                <li key={`${it.name} ${it.kind}`}>
+                  {it.name} <span>{it.kind}</span>
+                </li>
+              ))}
+            </ul>
+            {c.notes.map((n) => (
+              <p key={n} className="note">
+                {n}
+              </p>
+            ))}
+          </li>
+        ))}
+      </ol>
+      <div className="fx-meta">
+        {m.meta.map((x) => (
+          <span key={x}>{x}</span>
+        ))}
+      </div>
+      {factory.versions?.length ? (
+        <Collapsible className="more">
+          <CollapsibleTrigger className="more-toggle">
+            <span className="caret" aria-hidden="true" />
+            Versions
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            {factory.versions.map((v) => (
+              <div key={v.id} className="version">
+                <span className="num">{v.id}</span>
+                <span>{v.reason || "loaded"}</span>
+                <span className="num">{v.hash.slice(0, 8)}</span>
+                <span className="num">{ago(v.at, at)}</span>
+              </div>
+            ))}
+          </CollapsibleContent>
+        </Collapsible>
+      ) : null}
+    </div>
+  );
+}

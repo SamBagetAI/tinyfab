@@ -4,7 +4,7 @@
  *
  *   npm run record
  *
- * - docs/tour.gif: the board, a task waiting for you with its decision card, the details, back,
+ * - docs/tour.gif: the floor, a task waiting for you with its decision, the details, back,
  *   then the metrics and the factory.
  * - docs/social-preview.png: the 1280×640 card for GitHub (Settings → General → Social preview),
  *   checked to sit inside GitHub's 80px border.
