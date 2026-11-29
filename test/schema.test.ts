@@ -55,11 +55,17 @@ describe("factory schema", () => {
     expect(p.some((x) => x.includes("must use a different role than the station"))).toBe(true);
   });
 
-  it("refuses check types this version cannot run yet", () => {
-    const p = problems(
-      base + `stations:\n  - id: a\n    role: writer\n    checks: [{ type: judge, name: v, role: reviewer, rubric: r.md }]\n`,
-    );
-    expect(p).toEqual([`station "a": check "v" type "judge" is not supported in this version yet (supported: command)`]);
+  it("accepts judges and refuses check types this version cannot run yet", () => {
+    expect(problems(base + `stations:\n  - id: a\n    role: writer\n    checks: [{ type: judge, name: v, role: reviewer, rubric: r.md }]\n`)).toEqual([]);
+    const p = problems(base + `stations:\n  - id: a\n    role: writer\n    checks: [{ type: holdout, name: h, run: x, files: /tmp/h }]\n`);
+    expect(p).toEqual([`station "a": check "h" type "holdout" is not supported in this version yet (supported: command, judge)`]);
+  });
+
+  it("checks judge pass rules and rubric files", () => {
+    const p = problems(base + `stations:\n  - id: a\n    role: writer\n    checks: [{ type: judge, name: v, role: reviewer, rubric: r.md, pass: "good enough" }]\n`);
+    expect(p).toEqual([`station "a": judge "v" pass rule "good enough" must look like "score >= 4"`]);
+    const root = tempProject("content");
+    expect(() => parseFactory(base + `stations:\n  - id: a\n    role: writer\n    checks: [{ type: judge, name: v, role: reviewer, rubric: nope.md }]\n`, root)).toThrow(/rubric file "nope.md" not found/);
   });
 
   it("reports bad YAML and missing files", () => {

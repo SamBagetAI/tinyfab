@@ -1,4 +1,4 @@
-# Voice rubric (used by the judge check in 0.2)
+# Voice rubric
 
 Score 1 to 5. Pass at 4.
 

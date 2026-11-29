@@ -4,7 +4,7 @@ Run your own factory. You define the work, the stations and the checks in one fi
 
 tinyfab never runs agents and never publishes, sends, merges or deploys. Its last state is "ready"; a human takes it from there.
 
-> Status: 0.1 (early). See [SPEC.md](SPEC.md) for the full design and roadmap.
+> Status: 0.2 (early). See [SPEC.md](SPEC.md) for the full design and roadmap.
 
 ## Quick start
 
@@ -14,13 +14,20 @@ npx tinyfab serve                     # MCP at http://127.0.0.1:4317/mcp
 npx tinyfab mcp-config                # how to connect Claude Code (or: mcp-config codex)
 ```
 
-Then, in your agent: "register as writer-1 with role writer, claim a task and do it". In another session: "register as me, create a task: LinkedIn post about X", and later "approve task 1".
+Then run one agent session per role:
+
+- writer: "register as writer-1 with role writer, claim a task and do it"
+- reviewer: "register as reviewer-1 with role reviewer, claim checks and grade them"
+- you: "register as me, create a task: LinkedIn post about X", and later "approve task 1"
 
 ## How it works
 
 - **Stations**: each step of the line has one role, instructions, required outputs and checks.
 - **Tasks** move station to station: `queued` → `working` → `checking` → next station, `awaiting_approval`, retry with feedback, or `blocked`.
-- **Checks** decide when work is done. 0.1 runs `command` checks (any script; exit 0 = pass). Agent judges and hidden tests come in 0.2 and 0.4.
+- **Checks** decide when work is done, cheapest first:
+  - `command`: any script; exit 0 = pass.
+  - `judge`: another agent grades the outputs against your rubric (`check_claim`, `check_report`). It is never given work it produced, even under a new session with the same name.
+  - Hidden tests (`holdout`) come in 0.4.
 - **Human gates** (`gate: human`) wait for `task_approve` / `task_reject`, relayed by your agent. Keep those tools on "ask every time" so each approval is your click.
 - **Everything is traced**: outputs are plain files in `.tinyfab/tasks/`, every change is an event (`trace_get`).
 

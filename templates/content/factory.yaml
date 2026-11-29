@@ -11,6 +11,8 @@ guides:
 roles:
   writer:
     description: Drafts posts and emails from an approved brief
+  reviewer:
+    description: Grades drafts against a rubric; never grades its own work
 
 stations:
   - id: brief
@@ -24,11 +26,20 @@ stations:
       - { name: text, kind: text }
       - { name: sources, kind: text, required: false }
     checks:
+      # Cheapest first: a script, then two judges run by a reviewer agent (never the writer).
       - type: command
         name: length
         run: node checks/length.mjs --max 1300
-      # 0.2 adds agent judges, graded by a different agent than the writer:
-      # - { type: judge, name: voice, role: reviewer, rubric: rubrics/voice.md, pass: "score >= 4" }
+      - type: judge
+        name: claims
+        role: reviewer
+        rubric: rubrics/claims.md
+        pass: "score >= 4"
+      - type: judge
+        name: voice
+        role: reviewer
+        rubric: rubrics/voice.md
+        pass: "score >= 4"
     on_fail: { retry: 2, then: block }
 
   - id: approve

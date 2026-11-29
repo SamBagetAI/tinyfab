@@ -27,16 +27,17 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
   return JSON.parse(text);
 }
 
-describe("MCP server: two agents run the content factory", () => {
-  it("writer and human move a task from brief to done over MCP", async () => {
+describe("MCP server: three agents run the content factory", () => {
+  it("writer, reviewer and human move a task from brief to done over MCP", async () => {
     const engine = makeEngine(tempProject());
     running = await startServer(engine, 0);
     const writer = await connect(running.port);
+    const reviewer = await connect(running.port);
     const human = await connect(running.port);
 
     const tools = (await writer.listTools()).tools.map((t) => t.name).sort();
     expect(tools).toEqual([
-      "agent_register", "factory_describe", "failure_tag", "task_approve", "task_cancel", "task_claim",
+      "agent_register", "check_claim", "check_report", "factory_describe", "failure_tag", "task_approve", "task_cancel", "task_claim",
       "task_create", "task_get", "task_heartbeat", "task_list", "task_reject", "task_release",
       "task_submit", "task_unblock", "trace_get",
     ]);
@@ -45,6 +46,7 @@ describe("MCP server: two agents run the content factory", () => {
     expect((await call(writer, "task_claim", { role: "writer" })).error).toMatch(/agent_register first/);
 
     await call(writer, "agent_register", { name: "writer-1", roles: ["writer"] });
+    await call(reviewer, "agent_register", { name: "reviewer-1", roles: ["reviewer"] });
     await call(human, "agent_register", { name: "sam" });
 
     const d = await call(human, "factory_describe");
@@ -60,12 +62,24 @@ describe("MCP server: two agents run the content factory", () => {
 
     const sub = await call(writer, "task_submit", {
       task_id: t.id,
-      outputs: { text: "Three things changed this week. Reply if one matters to you." },
+      outputs: { text: "Three things changed this week. Reply if one matters to you.", sources: "changelog" },
       evidence: [{ kind: "note", value: "kept under 300 chars" }],
       cost: { usd: 0.004, tokens_in: 1200, tokens_out: 90 },
     });
     expect(sub.checks).toMatchObject([{ name: "length", status: "passed" }]);
-    expect(sub.task.state).toBe("awaiting_approval");
+    expect(sub.pending_check).toMatchObject({ name: "claims", role: "reviewer" });
+
+    // The writer cannot grade its own draft; the reviewer grades both judges.
+    expect((await call(writer, "check_claim", {})).check).toBeNull();
+    expect((await call(writer, "check_claim", { role: "reviewer" })).error).toMatch(/did not register role/);
+    for (const name of ["claims", "voice"]) {
+      const j = await call(reviewer, "check_claim", {});
+      expect(j.check.name).toBe(name);
+      expect(j.outputs.text).toContain("Three things changed");
+      await call(reviewer, "check_report", { check_id: j.check.id, score: 5, comments: `${name}: fine` });
+    }
+    expect((await call(reviewer, "check_claim", {})).check).toBeNull();
+    expect((await call(human, "task_get", { task_id: t.id })).task.state).toBe("awaiting_approval");
 
     // Nothing left for the writer while the human reads.
     expect((await call(writer, "task_claim", { role: "writer" })).task).toBeNull();

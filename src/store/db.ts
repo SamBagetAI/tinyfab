@@ -41,7 +41,10 @@ CREATE TABLE IF NOT EXISTS checks (
   output TEXT,
   run_by TEXT,
   started_at TEXT NOT NULL,
-  ended_at TEXT
+  ended_at TEXT,
+  idx INTEGER NOT NULL DEFAULT 0,
+  role TEXT,
+  lease_until TEXT
 );
 CREATE TABLE IF NOT EXISTS approvals (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -95,5 +98,14 @@ export function openDb(path: string): Db {
   const db = new DatabaseSync(path);
   db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
   db.exec(SCHEMA);
+  migrate(db);
   return db;
+}
+
+/** Adds columns introduced after 0.1 to existing databases. */
+function migrate(db: Db) {
+  const cols = new Set((db.prepare("PRAGMA table_info(checks)").all() as { name: string }[]).map((c) => c.name));
+  if (!cols.has("idx")) db.exec("ALTER TABLE checks ADD COLUMN idx INTEGER NOT NULL DEFAULT 0");
+  if (!cols.has("role")) db.exec("ALTER TABLE checks ADD COLUMN role TEXT");
+  if (!cols.has("lease_until")) db.exec("ALTER TABLE checks ADD COLUMN lease_until TEXT");
 }

@@ -84,7 +84,16 @@ export type Check = Station["checks"][number];
 export type OutputSpec = Station["outputs"][number];
 
 /** Check types this version can run. Others validate but are refused at load. */
-export const SUPPORTED_CHECKS: ReadonlySet<Check["type"]> = new Set(["command"]);
+export const SUPPORTED_CHECKS: ReadonlySet<Check["type"]> = new Set(["command", "judge"]);
+
+/** Parses a judge pass rule like "score >= 4". */
+export function parsePassRule(rule: string): ((score: number) => boolean) | null {
+  const m = /^\s*score\s*(>=|>|<=|<|==)\s*(\d+(?:\.\d+)?)\s*$/.exec(rule);
+  if (!m) return null;
+  const n = Number(m[2]);
+  const ops = { ">=": (s: number) => s >= n, ">": (s: number) => s > n, "<=": (s: number) => s <= n, "<": (s: number) => s < n, "==": (s: number) => s === n };
+  return ops[m[1] as keyof typeof ops];
+}
 
 export class FactoryError extends Error {
   constructor(public readonly problems: string[]) {
@@ -155,6 +164,8 @@ function semanticProblems(f: Factory, root?: string): string[] {
       if (c.type === "judge") {
         if (!roles.has(c.role)) problems.push(`${where}: judge "${c.name}" unknown role "${c.role}"`);
         if (c.role === s.role) problems.push(`${where}: judge "${c.name}" must use a different role than the station (the builder never grades itself)`);
+        if (!parsePassRule(c.pass)) problems.push(`${where}: judge "${c.name}" pass rule "${c.pass}" must look like "score >= 4"`);
+        if (root && !existsSync(join(root, c.rubric))) problems.push(`${where}: judge "${c.name}" rubric file "${c.rubric}" not found`);
       }
     }
   }

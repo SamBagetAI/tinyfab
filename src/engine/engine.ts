@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import type { Db } from "../store/db.js";
-import { type Factory, type Station, looksLikePath } from "../factory/schema.js";
+import { type Factory, type Station, looksLikePath, parsePassRule } from "../factory/schema.js";
 import { runCommand } from "./checks.js";
 
 export type TaskState =
@@ -311,48 +311,154 @@ export class Engine {
       .run(this.ts(), taskId);
     this.event(taskId, "task_submitted", actor, { station: station.id, attempt: attempt.n, attempt_id: attempt.id, outputs: Object.keys(outputs), cost });
 
-    // Run checks in order; stop at the first failure.
-    const results: { name: string; type: string; status: "passed" | "failed"; output: string; check_id: number }[] = [];
-    for (const check of station.checks) {
+    const run = await this.runChecks(taskId, attempt.id, 0);
+    return { attempt_id: attempt.id, ...run, task: this.task(taskId) };
+  }
+
+  // ---------- judge checks ----------
+
+  /**
+   * Claims the oldest pending judge check for one of the agent's roles.
+   * Never returns a check on work this agent (by session or by name) produced.
+   */
+  claimCheck(agentId: string, role?: string) {
+    this.sweep();
+    const agent = this.agent(agentId);
+    if (role && !agent.roles.includes(role)) throw new EngineError(`Agent "${agent.name}" did not register role "${role}"`);
+    const roles = role ? [role] : agent.roles;
+    if (!roles.length) throw new EngineError("Register with a judge role (see factory_describe) to grade work.");
+    const row = this.db
+      .prepare(
+        `SELECT c.id, c.attempt_id, c.name, c.role, c.idx, a.task_id, a.station, a.n, a.outputs_index_json, a.evidence_json
+         FROM checks c JOIN attempts a ON a.id = c.attempt_id JOIN agents ag ON ag.id = a.agent_id
+         WHERE c.status = 'pending' AND c.role IN (${roles.map(() => "?").join(",")})
+           AND a.agent_id != ? AND ag.name != ?
+         ORDER BY c.id LIMIT 1`,
+      )
+      .get(...roles, agent.id, agent.name) as
+      | { id: number; attempt_id: number; name: string; role: string; idx: number; task_id: number; station: string; n: number; outputs_index_json: string | null; evidence_json: string | null }
+      | undefined;
+    if (!row) return null;
+
+    const station = this.station(row.station);
+    const check = station.checks[row.idx];
+    if (!check || check.type !== "judge") throw new EngineError(`Check ${row.id} no longer matches the factory definition`);
+    const lease = this.leaseUntil(station);
+    this.db.prepare("UPDATE checks SET status = 'claimed', run_by = ?, lease_until = ? WHERE id = ?").run(agent.id, lease, row.id);
+    this.event(row.task_id, "check_claimed", `agent:${agent.name}`, { check: row.name, check_id: row.id, attempt_id: row.attempt_id });
+
+    const index: Record<string, string> = row.outputs_index_json ? JSON.parse(row.outputs_index_json) : {};
+    const outputs = Object.fromEntries(
+      Object.entries(index).map(([name, file]) => {
+        const p = join(this.root, file);
+        return [name, existsSync(p) ? readFileSync(p, "utf8") : "(missing file)"];
+      }),
+    );
+    const rubricPath = join(this.root, check.rubric);
+    return {
+      check: { id: row.id, name: row.name, role: row.role, pass: check.pass, lease_until: lease },
+      task: { id: row.task_id, brief: this.task(row.task_id).brief },
+      station: { id: station.id, description: station.description },
+      attempt: { id: row.attempt_id, n: row.n },
+      rubric: existsSync(rubricPath) ? readFileSync(rubricPath, "utf8") : `(missing rubric ${check.rubric})`,
+      outputs,
+      evidence: row.evidence_json ? JSON.parse(row.evidence_json) : [],
+      how_to_report: `Grade the outputs against the brief and the rubric only. Call check_report with a score and comments; it passes when ${check.pass}. On a fail, the comments become the worker's feedback: say exactly what to fix.`,
+    };
+  }
+
+  /** Records a judge's score. A pass resumes the remaining checks; a fail sends feedback to the worker. */
+  async reportCheck(agentId: string, checkId: number, score: number, comments: string) {
+    this.sweep();
+    const agent = this.agent(agentId);
+    if (!Number.isFinite(score)) throw new EngineError("score must be a number");
+    if (!comments.trim()) throw new EngineError("comments must say why: they are the feedback on a fail and the record on a pass");
+    const row = this.db
+      .prepare("SELECT c.*, a.task_id, a.station, a.n FROM checks c JOIN attempts a ON a.id = c.attempt_id WHERE c.id = ?")
+      .get(checkId) as { id: number; attempt_id: number; name: string; status: string; run_by: string | null; idx: number; task_id: number; station: string; n: number } | undefined;
+    if (!row) throw new EngineError(`Unknown check ${checkId}`);
+    if (row.status !== "claimed" || row.run_by !== agent.id) throw new EngineError(`Check ${checkId} is not claimed by you (status: ${row.status}). Its lease may have expired; claim again.`);
+    const station = this.station(row.station);
+    const check = station.checks[row.idx];
+    if (!check || check.type !== "judge") throw new EngineError(`Check ${checkId} no longer matches the factory definition`);
+    const passed = parsePassRule(check.pass)!(score);
+    const status = passed ? "passed" : "failed";
+    this.db
+      .prepare("UPDATE checks SET status = ?, score = ?, output = ?, ended_at = ?, lease_until = NULL WHERE id = ?")
+      .run(status, score, comments, this.ts(), checkId);
+    this.event(row.task_id, `check_${status}`, `agent:${agent.name}`, { check: row.name, type: "judge", score, rule: check.pass, check_id: checkId });
+
+    if (!passed) {
+      this.failAttempt(row.task_id, row.attempt_id, station, `Check "${row.name}" failed on attempt ${row.n} (score ${score}, needs ${check.pass}):\n${comments}`);
+      return { check: { id: checkId, name: row.name, status, score }, task: this.task(row.task_id) };
+    }
+    const run = await this.runChecks(row.task_id, row.attempt_id, row.idx + 1);
+    return { check: { id: checkId, name: row.name, status, score }, ...run, task: this.task(row.task_id) };
+  }
+
+  /**
+   * Runs the station checks from index `from`, in order. Command checks run here;
+   * a judge check is queued for another agent and pauses the run until it reports.
+   */
+  private async runChecks(taskId: number, attemptId: number, from: number) {
+    const attempt = this.db.prepare("SELECT id, n, station, outputs_index_json FROM attempts WHERE id = ?").get(attemptId) as {
+      id: number;
+      n: number;
+      station: string;
+      outputs_index_json: string | null;
+    };
+    const station = this.station(attempt.station);
+    const index: Record<string, string> = attempt.outputs_index_json ? JSON.parse(attempt.outputs_index_json) : {};
+    const results: { name: string; type: string; status: "passed" | "failed"; output: string }[] = [];
+
+    for (let i = from; i < station.checks.length; i++) {
+      const check = station.checks[i]!;
+      if (check.type === "judge") {
+        const ins = this.db
+          .prepare("INSERT INTO checks (attempt_id, name, type, status, role, idx, started_at) VALUES (?, ?, 'judge', 'pending', ?, ?, ?)")
+          .run(attempt.id, check.name, check.role, i, this.ts());
+        const checkId = Number(ins.lastInsertRowid);
+        this.event(taskId, "check_pending", "system", { check: check.name, type: "judge", role: check.role, check_id: checkId });
+        return { checks: results, pending_check: { check_id: checkId, name: check.name, role: check.role } };
+      }
       if (check.type !== "command") continue; // other types are refused at load in this version
       const started = this.ts();
       const env: Record<string, string> = {
         TINYFAB_TASK_ID: String(taskId),
         TINYFAB_STATION: station.id,
         TINYFAB_ATTEMPT: String(attempt.n),
-        TINYFAB_ATTEMPT_DIR: dir,
+        TINYFAB_ATTEMPT_DIR: dirname(join(this.root, Object.values(index)[0] ?? join(".tinyfab", "tasks", String(taskId), station.id, "_"))),
       };
       for (const [name, file] of Object.entries(index)) env[`TINYFAB_OUTPUT_${name.toUpperCase().replace(/-/g, "_")}`] = join(this.root, file);
       const r = await runCommand(check.run, { cwd: this.root, env, timeoutS: check.timeout_s });
       const status = r.passed ? "passed" : "failed";
       const ins = this.db
-        .prepare("INSERT INTO checks (attempt_id, name, type, status, output, run_by, started_at, ended_at) VALUES (?, ?, 'command', ?, ?, 'tinyfab', ?, ?)")
-        .run(attempt.id, check.name, status, r.output, started, this.ts());
-      const checkId = Number(ins.lastInsertRowid);
-      this.event(taskId, `check_${status}`, "system", { check: check.name, type: "command", exit_code: r.exitCode, timed_out: r.timedOut, check_id: checkId });
-      results.push({ name: check.name, type: "command", status, output: r.output, check_id: checkId });
-      if (!r.passed) break;
-    }
-
-    const failed = results.find((r) => r.status === "failed");
-    if (failed) {
-      this.db.prepare("UPDATE attempts SET status = 'failed' WHERE id = ?").run(attempt.id);
-      const feedback = `Check "${failed.name}" failed on attempt ${attempt.n}:\n${failed.output}`.trim();
-      this.onFail(taskId, station, feedback);
-    } else {
-      this.db.prepare("UPDATE attempts SET status = 'passed' WHERE id = ?").run(attempt.id);
-      this.passStation(taskId, station, actor);
-    }
-    const budget = station.limits.budget_usd;
-    if (budget !== undefined) {
-      const spent = (this.db.prepare("SELECT COALESCE(SUM(cost_usd), 0) AS s FROM attempts WHERE task_id = ? AND station = ?").get(taskId, station.id) as { s: number }).s;
-      const now = this.task(taskId);
-      if (spent > budget && now.station === station.id && now.state === "queued") {
-        this.setState(taskId, "blocked", `Budget of $${budget} at station "${station.id}" exceeded ($${spent.toFixed(2)} reported).`);
-        this.event(taskId, "task_blocked", "system", { reason: "budget", spent, budget });
+        .prepare("INSERT INTO checks (attempt_id, name, type, status, output, run_by, idx, started_at, ended_at) VALUES (?, ?, 'command', ?, ?, 'tinyfab', ?, ?, ?)")
+        .run(attempt.id, check.name, status, r.output, i, started, this.ts());
+      this.event(taskId, `check_${status}`, "system", { check: check.name, type: "command", exit_code: r.exitCode, timed_out: r.timedOut, check_id: Number(ins.lastInsertRowid) });
+      results.push({ name: check.name, type: "command", status, output: r.output });
+      if (!r.passed) {
+        this.failAttempt(taskId, attempt.id, station, `Check "${check.name}" failed on attempt ${attempt.n}:\n${r.output}`.trim());
+        return { checks: results };
       }
     }
-    return { attempt_id: attempt.id, checks: results.map(({ check_id, ...r }) => r), task: this.task(taskId) };
+
+    this.db.prepare("UPDATE attempts SET status = 'passed' WHERE id = ?").run(attempt.id);
+    this.passStation(taskId, station, "system");
+    return { checks: results };
+  }
+
+  private failAttempt(taskId: number, attemptId: number, station: Station, feedback: string) {
+    this.db.prepare("UPDATE attempts SET status = 'failed' WHERE id = ?").run(attemptId);
+    this.onFail(taskId, station, feedback);
+    const budget = station.limits.budget_usd;
+    if (budget === undefined) return;
+    const spent = (this.db.prepare("SELECT COALESCE(SUM(cost_usd), 0) AS s FROM attempts WHERE task_id = ? AND station = ?").get(taskId, station.id) as { s: number }).s;
+    const now = this.task(taskId);
+    if (spent > budget && now.station === station.id && now.state === "queued") {
+      this.setState(taskId, "blocked", `Budget of $${budget} at station "${station.id}" exceeded ($${spent.toFixed(2)} reported).`);
+      this.event(taskId, "task_blocked", "system", { reason: "budget", spent, budget });
+    }
   }
 
   tagFailure(actor: string, attemptId: number, cause: FailureCause, note = "") {
@@ -413,6 +519,9 @@ export class Engine {
     const task = this.task(taskId);
     if (task.state === "done" || task.state === "cancelled") throw new EngineError(`Task ${taskId} is already ${task.state}`);
     if (task.state === "working") this.endAttempt(taskId, task.station, "cancelled");
+    this.db
+      .prepare("UPDATE checks SET status = 'cancelled', lease_until = NULL WHERE status IN ('pending', 'claimed') AND attempt_id IN (SELECT id FROM attempts WHERE task_id = ?)")
+      .run(taskId);
     this.db.prepare("UPDATE tasks SET state = 'cancelled', claimed_by = NULL, lease_until = NULL, updated_at = ? WHERE id = ?").run(this.ts(), taskId);
     this.event(taskId, "task_cancelled", actor, { reason });
     return this.task(taskId);
@@ -479,6 +588,13 @@ export class Engine {
   /** Returns expired leases to the queue. */
   private sweep() {
     const now = this.ts();
+    const lapsed = this.db
+      .prepare("SELECT c.id, c.name, c.run_by, a.task_id FROM checks c JOIN attempts a ON a.id = c.attempt_id WHERE c.status = 'claimed' AND c.lease_until < ?")
+      .all(now) as { id: number; name: string; run_by: string; task_id: number }[];
+    for (const c of lapsed) {
+      this.db.prepare("UPDATE checks SET status = 'pending', run_by = NULL, lease_until = NULL WHERE id = ?").run(c.id);
+      this.event(c.task_id, "check_lease_expired", "system", { check: c.name, check_id: c.id, agent_id: c.run_by });
+    }
     const expired = this.db.prepare("SELECT id, station, claimed_by FROM tasks WHERE state = 'working' AND lease_until < ?").all(now) as {
       id: number;
       station: string;

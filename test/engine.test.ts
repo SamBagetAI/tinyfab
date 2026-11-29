@@ -1,78 +1,148 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { EngineError } from "../src/engine/engine.js";
+import { Engine, EngineError } from "../src/engine/engine.js";
 import { makeEngine, tempProject } from "./helpers.js";
 
 const LONG = "x".repeat(1400);
 const SHORT = "Short post. One idea. A question?";
 
+/** Grades every pending judge check with the same score. */
+async function judgeAll(e: Engine, reviewerId: string, score: number, comments = "graded") {
+  const done: string[] = [];
+  for (let c = e.claimCheck(reviewerId); c; c = e.claimCheck(reviewerId)) {
+    const r = await e.reportCheck(reviewerId, c.check.id, score, comments);
+    done.push(`${c.check.name}:${r.check.status}`);
+    if (r.check.status === "failed") break;
+  }
+  return done;
+}
+
 describe("engine: content factory end to end", () => {
-  it("moves a task from brief to done with retries, a rejection and full trace", async () => {
+  it("moves a task from brief to done through a script, two judges, a rejection and a full trace", async () => {
     const root = tempProject();
     const e = makeEngine(root);
     const writer = e.registerAgent("writer-1", ["writer"]);
+    const reviewer = e.registerAgent("reviewer-1", ["reviewer"]);
     const human = e.registerAgent("sam", []);
 
     // Brief is a human-only station: the task waits for approval.
     const t = e.createTask("agent:sam", "LinkedIn post about software factories");
     expect(t).toMatchObject({ station: "brief", state: "awaiting_approval" });
     expect(e.claim(writer.id, "writer")).toBeNull();
-
     e.approve(t.id, "go", human.id);
-    expect(e.listTasks({ station: "draft" })[0]).toMatchObject({ id: t.id, state: "queued" });
 
-    // Attempt 1: too long, the length check fails and the task is re-queued with feedback.
+    // Attempt 1: too long. The script fails first, so no judge is ever asked.
     const c1 = e.claim(writer.id, "writer")!;
-    expect(c1.station.id).toBe("draft");
-    expect(c1.station.instructions).toContain("# Draft");
+    expect(c1.station.checks.map((c) => c.name)).toEqual(["length", "claims", "voice"]);
     expect(c1.guides.map((g) => g.path)).toEqual(["guides/voice.md", "guides/audience.md"]);
     const r1 = await e.submit(writer.id, t.id, { text: LONG }, [], { usd: 0.01 });
     expect(r1.checks).toMatchObject([{ name: "length", status: "failed" }]);
-    expect(r1.checks[0]!.output).toContain("limit is 1300");
+    expect(r1.pending_check).toBeUndefined();
     expect(r1.task).toMatchObject({ state: "queued", station: "draft" });
-    expect(r1.task.feedback).toContain('Check "length" failed on attempt 1');
+    expect(e.claimCheck(reviewer.id)).toBeNull();
 
-    // Attempt 2 sees the feedback and the earlier attempt.
+    // Attempt 2: length passes, then the claims judge is queued for a reviewer.
     const c2 = e.claim(writer.id, "writer")!;
-    expect(c2.attempt.n).toBe(2);
     expect(c2.feedback).toContain("limit is 1300");
-    expect(c2.previous_attempts).toHaveLength(1);
-    const r2 = await e.submit(writer.id, t.id, { text: SHORT, sources: "https://example.com" });
+    const r2 = await e.submit(writer.id, t.id, { text: SHORT, sources: "OpenAI harness engineering" });
     expect(r2.checks).toMatchObject([{ name: "length", status: "passed" }]);
-    expect(r2.task).toMatchObject({ station: "approve", state: "awaiting_approval" });
+    expect(r2.pending_check).toMatchObject({ name: "claims", role: "reviewer" });
+    expect(r2.task.state).toBe("checking");
 
-    // Human rejects at the final gate: back to draft with the note as feedback.
-    e.reject(t.id, "Add a concrete number", undefined, human.id);
+    // The reviewer sees the brief, rubric and outputs, and fails it: the comments become feedback.
+    const j = e.claimCheck(reviewer.id)!;
+    expect(j.check).toMatchObject({ name: "claims", pass: "score >= 4" });
+    expect(j.rubric).toContain("Invented personal claims");
+    expect(j.outputs.text).toBe(SHORT);
+    expect(j.task.brief).toContain("software factories");
+    const f = await e.reportCheck(reviewer.id, j.check.id, 2, 'Cut "I read this last week": not in the brief.');
+    expect(f.check.status).toBe("failed");
+    expect(f.task.state).toBe("queued");
+    expect(f.task.feedback).toContain('Check "claims" failed on attempt 2 (score 2, needs score >= 4)');
+    expect(f.task.feedback).toContain("Cut \"I read this last week\"");
+
+    // Attempt 3 (last retry): both judges pass, the task waits at the human gate.
     const c3 = e.claim(writer.id, "writer")!;
-    expect(c3.feedback).toBe('Rejected at "approve": Add a concrete number');
-    expect(c3.attempt.n).toBe(1); // new round at the station after a human rejection
-    await e.submit(writer.id, t.id, { text: "3 factories, 1 lesson. What's yours?" });
+    expect(c3.attempt.n).toBe(3);
+    expect(c3.previous_attempts.at(-1)!.checks.map((c: { name: unknown }) => c.name)).toEqual(["length", "claims"]);
+    await e.submit(writer.id, t.id, { text: SHORT, sources: "OpenAI harness engineering" });
+    expect(await judgeAll(e, reviewer.id, 5)).toEqual(["claims:passed", "voice:passed"]);
+    expect(e.getTask(t.id).task).toMatchObject({ station: "approve", state: "awaiting_approval" });
+
+    // Human rejects: back to draft with a fresh round, then approves.
+    e.reject(t.id, "Add a concrete number", undefined, human.id);
+    const c4 = e.claim(writer.id, "writer")!;
+    expect(c4.feedback).toBe('Rejected at "approve": Add a concrete number');
+    expect(c4.attempt.n).toBe(1);
+    await e.submit(writer.id, t.id, { text: "3 factories, 1 lesson. What's yours?", sources: "Augment" });
+    await judgeAll(e, reviewer.id, 4);
     e.approve(t.id, "ship it", human.id);
     expect(e.getTask(t.id).task.state).toBe("done");
 
-    // Outputs are plain files under .tinyfab/tasks.
+    // Outputs are plain files; rounds never overwrite each other.
     const detail = e.getTask(t.id);
     const files = detail.attempts.map((a) => a.outputs?.text).filter(Boolean) as string[];
-    expect(files).toHaveLength(3);
-    expect(readFileSync(join(root, files[1]!), "utf8")).toBe(SHORT);
-    expect(existsSync(join(root, ".tinyfab/tasks", String(t.id), "draft/2/sources.md"))).toBe(true);
-    // A new round after a rejection never overwrites earlier attempts.
-    expect(files[2]).toBe(join(".tinyfab/tasks", String(t.id), "draft/3/text.md"));
+    expect(files).toEqual([1, 2, 3, 4].map((n) => join(".tinyfab/tasks", String(t.id), `draft/${n}/text.md`)));
     expect(readFileSync(join(root, files[0]!), "utf8")).toBe(LONG);
-    expect(detail.approvals).toHaveLength(3);
+    expect(existsSync(join(root, files[3]!))).toBe(true);
+    const judged = detail.attempts[2]!.checks as { name: string; status: string; score: number | null; run_by: string }[];
+    expect(judged.map((c) => [c.name, c.status, c.score, c.run_by])).toEqual([
+      ["length", "passed", null, "tinyfab"],
+      ["claims", "passed", 5, reviewer.id],
+      ["voice", "passed", 5, reviewer.id],
+    ]);
 
-    // The trace tells the whole story.
-    const types = e.trace(t.id).map((x) => x.type);
-    expect(types).toEqual([
+    const trace = e.trace(t.id);
+    const types = trace.map((x) => x.type);
+    expect(types.slice(0, 8)).toEqual([
       "task_created", "task_entered_station", "task_approved", "task_entered_station",
       "task_claimed", "task_submitted", "check_failed", "task_retry",
-      "task_claimed", "task_submitted", "check_passed", "task_entered_station",
-      "task_rejected", "task_entered_station",
-      "task_claimed", "task_submitted", "check_passed", "task_entered_station",
-      "task_approved", "task_done",
     ]);
-    expect(e.trace(t.id).find((x) => x.type === "task_approved")!.actor).toBe("human(via sam)");
+    expect(types.filter((x) => x === "check_pending")).toHaveLength(5);
+    expect(trace.find((x) => x.type === "check_failed" && x.actor === "agent:reviewer-1")).toBeTruthy();
+    expect(types.at(-1)).toBe("task_done");
+  });
+
+  it("never lets an agent grade its own work, even with both roles or a new session", async () => {
+    const e = makeEngine(tempProject());
+    const both = e.registerAgent("solo", ["writer", "reviewer"]);
+    const t = e.createTask("x", "brief", "draft");
+    e.claim(both.id, "writer");
+    await e.submit(both.id, t.id, { text: SHORT, sources: "s" });
+    expect(e.claimCheck(both.id)).toBeNull();
+    const sameName = e.registerAgent("solo", ["reviewer"]);
+    expect(e.claimCheck(sameName.id)).toBeNull();
+    const other = e.registerAgent("reviewer-2", ["reviewer"]);
+    expect(e.claimCheck(other.id)!.check.name).toBe("claims");
+  });
+
+  it("returns an expired judge claim to the pending queue", async () => {
+    let now = new Date("2026-01-01T10:00:00Z");
+    const e = makeEngine(tempProject(), () => now);
+    const w = e.registerAgent("w", ["writer"]);
+    const r1 = e.registerAgent("r1", ["reviewer"]);
+    const r2 = e.registerAgent("r2", ["reviewer"]);
+    const t = e.createTask("x", "brief", "draft");
+    e.claim(w.id, "writer");
+    await e.submit(w.id, t.id, { text: SHORT, sources: "s" });
+    const j = e.claimCheck(r1.id)!;
+    expect(e.claimCheck(r2.id)).toBeNull();
+    now = new Date("2026-01-01T10:31:00Z");
+    expect(e.claimCheck(r2.id)!.check.id).toBe(j.check.id);
+    await expect(e.reportCheck(r1.id, j.check.id, 5, "late")).rejects.toThrow(/not claimed by you/);
+    expect(e.trace(t.id).some((x) => x.type === "check_lease_expired")).toBe(true);
+  });
+
+  it("cancelling a task closes its open checks", async () => {
+    const e = makeEngine(tempProject());
+    const w = e.registerAgent("w", ["writer"]);
+    const r = e.registerAgent("r", ["reviewer"]);
+    const t = e.createTask("x", "brief", "draft");
+    e.claim(w.id, "writer");
+    await e.submit(w.id, t.id, { text: SHORT, sources: "s" });
+    e.cancel("agent:w", t.id, "changed my mind");
+    expect(e.claimCheck(r.id)).toBeNull();
   });
 
   it("blocks after the retry limit, then a human can unblock", async () => {
@@ -84,8 +154,7 @@ describe("engine: content factory end to end", () => {
       e.claim(w.id, "writer");
       await e.submit(w.id, t.id, { text: LONG });
     }
-    const blocked = e.getTask(t.id).task;
-    expect(blocked.state).toBe("blocked");
+    expect(e.getTask(t.id).task.state).toBe("blocked");
     expect(e.claim(w.id, "writer")).toBeNull();
 
     const failed = e.getTask(t.id).attempts.at(-1)!;
@@ -96,7 +165,7 @@ describe("engine: content factory end to end", () => {
     expect(e.claim(w.id, "writer")!.attempt.n).toBe(1);
   });
 
-  it("returns expired leases to the queue", () => {
+  it("returns expired work leases to the queue", () => {
     let now = new Date("2026-01-01T10:00:00Z");
     const e = makeEngine(tempProject(), () => now);
     const w = e.registerAgent("w", ["writer"]);
@@ -114,6 +183,7 @@ describe("engine: content factory end to end", () => {
     const w2 = e.registerAgent("w2", ["writer"]);
     expect(() => e.registerAgent("x", ["ghost"])).toThrow(/Unknown role/);
     expect(() => e.claim(w1.id, "reviewer")).toThrow(/did not register role/);
+    expect(() => e.claimCheck(w1.id, "reviewer")).toThrow(/did not register role/);
 
     const t = e.createTask("x", "brief", "draft");
     e.claim(w1.id, "writer");

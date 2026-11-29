@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { Engine, EngineError, FAILURE_CAUSES } from "../engine/engine.js";
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.2.0";
 
 /** Tools that act for a human. Keep them on "ask every time" in your agent. */
 export const HUMAN_TOOLS = ["task_approve", "task_reject", "task_unblock"] as const;
@@ -141,6 +141,30 @@ export function createSessionServer(engine: Engine): McpServer {
       },
     },
     ({ task_id, outputs, evidence, cost }) => run(() => engine.submit(needAgent(), task_id, outputs, evidence, cost)),
+  );
+
+  server.registerTool(
+    "check_claim",
+    {
+      description:
+        "For judge agents. Claims the next pending judge check for one of your roles: returns the brief, the rubric, the pass rule and the outputs to grade. You are never given work you produced. Returns null when there is nothing to grade.",
+      inputSchema: { role: z.string().optional().describe("Judge role to claim for; default: any of your roles") },
+    },
+    ({ role }) => run(() => engine.claimCheck(needAgent(), role) ?? { check: null, message: "No pending check for your roles." }),
+  );
+
+  server.registerTool(
+    "check_report",
+    {
+      description:
+        "For judge agents. Reports your grade for a claimed check. On a pass, the next checks run; on a fail, your comments go back to the worker as feedback, so say exactly what to fix.",
+      inputSchema: {
+        check_id: z.number().int(),
+        score: z.number().describe("Score on the rubric's scale (usually 1 to 5)"),
+        comments: z.string().min(1),
+      },
+    },
+    ({ check_id, score, comments }) => run(() => engine.reportCheck(needAgent(), check_id, score, comments)),
   );
 
   server.registerTool(
