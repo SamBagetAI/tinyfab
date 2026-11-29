@@ -133,7 +133,15 @@ async function renderBoard() {
   const active = (s) => by((t) => t.station === s.id && t.state !== "done" && t.state !== "cancelled");
   const finished = by((t) => t.state === "done" || t.state === "cancelled");
 
-  view.innerHTML = `
+  liveEl.classList.toggle("busy", working > 0);
+  const welcome = tasks.length
+    ? ""
+    : `<div class="empty-board">
+        <img src="/ant.svg" alt="tinyfab ant" width="240" height="180" />
+        <p>Nothing on the line yet. Ask your agent to create a task.</p>
+      </div>`;
+
+  view.innerHTML = `${welcome}
     <div class="strip">
       <span class="pill">${badge("Needs you", "warning")} <b>${needs}</b></span>
       <span class="pill">${badge("Blocked", "critical")} <b>${blocked}</b></span>
@@ -370,12 +378,14 @@ function connect() {
   const es = new EventSource("/api/stream");
   es.onopen = () => {
     liveEl.textContent = "live";
-    liveEl.className = "live on";
+    liveEl.classList.add("on");
+    liveEl.classList.remove("off");
   };
   es.onmessage = refreshSoon;
   es.onerror = () => {
     liveEl.textContent = "reconnecting";
-    liveEl.className = "live off";
+    liveEl.classList.add("off");
+    liveEl.classList.remove("on");
   };
 }
 

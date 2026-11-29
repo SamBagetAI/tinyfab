@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="164 66 58 52" width="58" height="52" role="img" aria-label="tinyfab">
+  <title>tinyfab</title>
+  <!-- The head of the tinyfab ant (docs/ant.svg) in its hard hat. Still: it is the logo and the favicon. -->
+  <circle cx="188" cy="100" r="15" fill="#6d4633" stroke="#1d1b18" stroke-width="3"/>
+  <path d="M194 87 q10 -12 22 -12" fill="none" stroke="#1d1b18" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="217" cy="75" r="2.5" fill="#1d1b18"/>
+  <path d="M172 92 q16 -22 32 0 Z" fill="#fab219" stroke="#1d1b18" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M168 93 h40" stroke="#1d1b18" stroke-width="3.5" stroke-linecap="round"/>
+  <circle cx="193" cy="101" r="5.5" fill="#fff" stroke="#1d1b18" stroke-width="2"/>
+  <circle cx="195" cy="102" r="2.4" fill="#1d1b18"/>
+  <path d="M186 110 q5 4 10 0" fill="none" stroke="#1d1b18" stroke-width="2.5" stroke-linecap="round"/>
+</svg>

@@ -136,6 +136,10 @@ attempt, output, check grade and the timeline. **Factory**: the stations, checks
 **Metrics**: time per station, first-try pass rate, check pass rates, failures by root cause, human
 touchpoints, and costs as the agents report them.
 
+The tinyfab ant is the logo and the tab icon. An empty board shows the ant and a line on how to
+start, and the live dot becomes a small bobbing ant while a task is being worked or checked (it
+stays still when the system asks for reduced motion).
+
 ## Develop
 
 ```bash

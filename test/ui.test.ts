@@ -88,6 +88,31 @@ describe("read-only UI server", () => {
     expect(status).toBe(403);
   });
 
+  it("serves the tinyfab ant as the logo, the favicon and the empty board", async () => {
+    running = await startServer(makeEngine(tempProject()), 0);
+    const ant = await get("/ant.svg");
+    expect(ant.status).toBe(200);
+    expect(ant.headers.get("content-type")).toBe("image/svg+xml");
+    expect(await ant.text()).toContain("prefers-reduced-motion");
+    const mark = await get("/ant-mark.svg");
+    expect(mark.status).toBe(200);
+    expect(mark.headers.get("content-type")).toBe("image/svg+xml");
+    expect(await mark.text()).not.toContain("animation");
+
+    const html = await get("/").then((r) => r.text());
+    expect(html).toContain('<link rel="icon" href="/ant-mark.svg" type="image/svg+xml" />');
+    expect(html).toContain('<img src="/ant-mark.svg" alt=""');
+
+    const js = await get("/app.js").then((r) => r.text());
+    expect(js).toContain("Nothing on the line yet. Ask your agent to create a task.");
+    expect(js).toContain('liveEl.classList.toggle("busy"');
+    const css = await get("/app.css").then((r) => r.text());
+    expect(css).toMatch(/prefers-reduced-motion: reduce\) \{ \.live\.on\.busy::before \{ animation: none/);
+
+    // Still read-only: the new files answer GET only.
+    expect((await fetch(`http://127.0.0.1:${running.port}/ant.svg`, { method: "POST" })).status).toBe(405);
+  });
+
   it("streams events live", async () => {
     const e = makeEngine(tempProject());
     running = await startServer(e, 0);
