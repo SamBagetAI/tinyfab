@@ -1,0 +1,103 @@
+import { request } from "node:http";
+import { afterEach, describe, expect, it } from "vitest";
+import { startServer, type RunningServer } from "../src/http.js";
+import type { Engine } from "../src/engine/engine.js";
+import { makeEngine, tempProject } from "./helpers.js";
+
+let running: RunningServer | undefined;
+afterEach(async () => {
+  await running?.close();
+  running = undefined;
+});
+
+/** Runs one task through the content factory: a length fail, a claims fail with a tag, then done. */
+async function seed(e: Engine) {
+  const w = e.registerAgent("writer-1", ["writer"]);
+  const r = e.registerAgent("reviewer-1", ["reviewer"]);
+  const h = e.registerAgent("sam", []);
+  const t = e.createTask("agent:sam", "Post about factories");
+  e.approve(t.id, "go", h.id);
+  e.claim(w.id, "writer");
+  const f1 = await e.submit(w.id, t.id, { text: "x".repeat(1400) }, [], { usd: 0.02 });
+  e.tagFailure("agent:sam", f1.attempt_id, "agent", "ignored the limit");
+  e.claim(w.id, "writer");
+  await e.submit(w.id, t.id, { text: "Short.", sources: "s" }, [], { usd: 0.01 });
+  const j = e.claimCheck(r.id)!;
+  await e.reportCheck(r.id, j.check.id, 2, "invented a claim");
+  e.claim(w.id, "writer");
+  await e.submit(w.id, t.id, { text: "Short and true.", sources: "s" });
+  for (let c = e.claimCheck(r.id); c; c = e.claimCheck(r.id)) await e.reportCheck(r.id, c.check.id, 5, "fine");
+  e.approve(t.id, "ship", h.id);
+  e.createTask("agent:sam", "Second idea, waiting for a brief approval");
+  return t.id;
+}
+
+const get = (path: string) => fetch(`http://127.0.0.1:${running!.port}${path}`);
+
+describe("read-only UI server", () => {
+  it("serves the board, task view, metrics and factory from recorded data", async () => {
+    const e = makeEngine(tempProject());
+    const id = await seed(e);
+    running = await startServer(e, 0);
+
+    const board = await get("/api/board").then((r) => r.json());
+    expect(board.stations.map((s: { id: string }) => s.id)).toEqual(["brief", "draft", "approve"]);
+    expect(board.tasks.map((t: { id: number; state: string }) => [t.id, t.state])).toEqual([[2, "awaiting_approval"], [1, "done"]]);
+
+    const task = await get(`/api/tasks/${id}`).then((r) => r.json());
+    expect(task.attempts).toHaveLength(3);
+    expect(task.attempts[2].outputs.text).toMatchObject({ text: "Short and true." });
+    expect(task.attempts[1].checks.find((c: { name: string }) => c.name === "claims")).toMatchObject({ status: "failed", score: 2, run_by_name: "reviewer-1", output: "invented a claim" });
+    expect(task.attempts[0].agent_name).toBe("writer-1");
+    expect(task.trace.at(-1).type).toBe("task_done");
+
+    const m = await get("/api/metrics").then((r) => r.json());
+    expect(m.tasks).toMatchObject({ total: 2, done: 1, by_state: { done: 1, awaiting_approval: 1 } });
+    expect(m.throughput.at(-1).done).toBe(1);
+    const draft = m.stations.find((s: { id: string }) => s.id === "draft");
+    expect(draft).toMatchObject({ visits: 1, attempts: 3, first_try_pass_rate: 0, cost_usd: 0.03 });
+    expect(m.checks.map((c: { name: string; runs: number; passed: number }) => [c.name, c.runs, c.passed])).toEqual([
+      ["length", 3, 2],
+      ["claims", 2, 1],
+      ["voice", 1, 1],
+    ]);
+    expect(m.failures).toEqual({ failed_attempts: 2, tagged: { agent: 1 }, untagged: 1 });
+    expect(m.human).toEqual({ approvals: { approved: 2 }, touchpoints_per_done_task: 2 });
+    expect(m.cost).toEqual({ reported_usd: 0.03, attempts: 3, unreported_attempts: 1 });
+    expect(m.agents.find((a: { name: string }) => a.name === "reviewer-1")).toMatchObject({ graded: 3, attempts: 0 });
+
+    const f = await get("/api/factory").then((r) => r.json());
+    expect(f.stations[1].checks[1]).toEqual({ name: "claims", type: "judge", role: "reviewer", pass: "score >= 4" });
+    expect(f.stations[1].on_fail).toEqual({ retry: 2, then: "block" });
+
+    expect((await get("/api/tasks/999")).status).toBe(404);
+  });
+
+  it("serves the UI files and stays read-only and local", async () => {
+    running = await startServer(makeEngine(tempProject()), 0);
+    const html = await get("/").then((r) => r.text());
+    expect(html).toContain('<script src="/app.js">');
+    expect((await get("/app.js")).headers.get("content-type")).toContain("javascript");
+    expect((await get("/app.css")).status).toBe(200);
+    expect((await fetch(`http://127.0.0.1:${running.port}/api/board`, { method: "POST" })).status).toBe(405);
+
+    // A request whose Host is not this machine is refused (DNS rebinding).
+    const status = await new Promise<number>((resolve) => {
+      request({ host: "127.0.0.1", port: running!.port, path: "/api/board", headers: { host: "evil.example:80" } }, (res) => resolve(res.statusCode!)).end();
+    });
+    expect(status).toBe(403);
+  });
+
+  it("streams events live", async () => {
+    const e = makeEngine(tempProject());
+    running = await startServer(e, 0);
+    const res = await get("/api/stream");
+    expect(res.headers.get("content-type")).toBe("text/event-stream");
+    const reader = res.body!.getReader();
+    e.createTask("agent:sam", "live one");
+    let text = "";
+    while (!text.includes("task_entered_station")) text += new TextDecoder().decode((await reader.read()).value);
+    expect(text).toContain('"type":"task_created"');
+    await reader.cancel();
+  });
+});

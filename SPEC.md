@@ -2,7 +2,7 @@
 
 > MIT licensed. Published on npm as `tinyfab` (name free on npm; the `tinyfab` GitHub account is taken, so the repo lives under our own org). An open-source, local-first tool to run your own factory: you define the work, the stations and the checks; your own agents plug in over MCP; a read-only UI shows status, traces and costs.
 
-Status: 0.1 and 0.2 implemented (2026-11-29). 0.3 (UI) next.
+Status: 0.1, 0.2 and 0.3 implemented (2026-11-29). 0.4 (holdout checks, factory_update, dev template) next.
 
 ---
 

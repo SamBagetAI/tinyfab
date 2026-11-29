@@ -1,6 +1,6 @@
 {
   "name": "tinyfab",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Run your own factory: define the work, plug in your agents over MCP, watch status, traces and costs.",
   "license": "MIT",
   "type": "module",
@@ -10,6 +10,7 @@
   "files": [
     "dist",
     "templates",
+    "ui",
     "README.md",
     "LICENSE"
   ],

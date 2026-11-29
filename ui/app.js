@@ -1,0 +1,346 @@
+// tinyfab UI: read-only. Reads /api, re-renders on live events from /api/stream.
+"use strict";
+
+const view = document.getElementById("view");
+const liveEl = document.getElementById("live");
+
+// ---------- helpers ----------
+
+const esc = (v) =>
+  String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+async function api(path) {
+  const res = await fetch(path, { headers: { accept: "application/json" } });
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.error || res.statusText);
+  return body;
+}
+
+function ago(iso) {
+  if (!iso) return "";
+  const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+  if (s < 60) return `${Math.round(s)}s`;
+  if (s < 3600) return `${Math.round(s / 60)}m`;
+  if (s < 86400) return `${Math.round(s / 3600)}h`;
+  return `${Math.round(s / 86400)}d`;
+}
+
+function clock(iso) {
+  return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+function minutes(m) {
+  if (m == null) return "–";
+  if (m < 1) return `${Math.round(m * 60)}s`;
+  if (m < 60) return `${m.toFixed(1)}m`;
+  return `${(m / 60).toFixed(1)}h`;
+}
+
+const pct = (x) => (x == null ? "–" : `${Math.round(x * 100)}%`);
+const usd = (x) => (x == null ? "not reported" : `$${x.toFixed(x < 1 ? 4 : 2)}`);
+
+// Task states: status color + label, never color alone.
+const STATE = {
+  queued: ["Queued", ""],
+  working: ["Working", "accent"],
+  checking: ["Checking", "accent"],
+  awaiting_approval: ["Needs you", "warning"],
+  blocked: ["Blocked", "critical"],
+  done: ["Done", "good"],
+  cancelled: ["Cancelled", ""],
+};
+const badge = (label, tone = "") => `<span class="badge ${tone}"><span class="dot" aria-hidden="true"></span>${esc(label)}</span>`;
+const stateBadge = (state) => badge(...(STATE[state] || [state, ""]));
+const checkBadge = (status) =>
+  ({
+    passed: badge("Passed", "good"),
+    failed: badge("Failed", "critical"),
+    pending: badge("Waiting for a judge", "warning"),
+    claimed: badge("Being graded", "accent"),
+    cancelled: badge("Cancelled"),
+  })[status] || badge(status);
+
+const EVENT_LABEL = {
+  task_created: "Created",
+  task_entered_station: "Entered station",
+  task_approved: "Approved",
+  task_rejected: "Rejected",
+  task_claimed: "Claimed",
+  task_submitted: "Submitted",
+  task_retry: "Queued for retry",
+  task_blocked: "Blocked",
+  task_released: "Released",
+  task_cancelled: "Cancelled",
+  task_done: "Done",
+  lease_expired: "Lease expired",
+  check_passed: "Check passed",
+  check_failed: "Check failed",
+  check_pending: "Check waiting for a judge",
+  check_claimed: "Judge claimed check",
+  check_lease_expired: "Judge lease expired",
+  failure_tagged: "Failure tagged",
+  agent_registered: "Agent registered",
+};
+
+function eventDetail(e) {
+  const p = e.payload || {};
+  const parts = [];
+  if (p.station) parts.push(`station ${p.station}`);
+  if (p.state) parts.push(p.state.replace("_", " "));
+  if (p.check) parts.push(`check ${p.check}`);
+  if (p.score != null) parts.push(`score ${p.score} (${p.rule})`);
+  if (p.attempt) parts.push(`attempt ${p.attempt}`);
+  if (p.cause) parts.push(`cause ${p.cause}`);
+  if (p.reason) parts.push(p.reason);
+  if (p.note) parts.push(`“${p.note}”`);
+  return parts.join(" · ");
+}
+
+// ---------- views ----------
+
+async function renderBoard() {
+  const { stations, tasks } = await api("/api/board");
+  const by = (pred) => tasks.filter(pred);
+  const needs = by((t) => t.state === "awaiting_approval").length;
+  const blocked = by((t) => t.state === "blocked").length;
+  const working = by((t) => t.state === "working" || t.state === "checking").length;
+  const queued = by((t) => t.state === "queued").length;
+
+  const card = (t) => {
+    const cls = t.state === "awaiting_approval" ? "attention" : t.state === "blocked" ? "blocked" : "";
+    const who =
+      t.state === "working" && t.agent_name ? ` · ${esc(t.agent_name)}` : t.state === "checking" && t.waiting_check ? ` · ${esc(t.waiting_check)}` : "";
+    return `<a class="card ${cls}" href="#/task/${t.id}">
+      <div class="id">#${t.id}</div>
+      <div class="brief">${esc(t.brief)}</div>
+      <div class="meta">${stateBadge(t.state)}<span>${who.replace(/^ · /, "")}</span>
+        <span title="Time at this station">${t.state === "done" || t.state === "cancelled" ? ago(t.updated_at) + " ago" : "here " + ago(t.entered_at)}</span>
+        ${t.attempts_total ? `<span>${t.attempts_total} attempt${t.attempts_total > 1 ? "s" : ""}</span>` : ""}</div>
+    </a>`;
+  };
+
+  const column = (title, sub, list, emptyText) => `<section class="col" aria-label="${esc(title)}">
+      <div class="col-head"><h3>${esc(title)}</h3><span class="count">${list.length}</span></div>
+      <div class="col-sub">${sub}</div>
+      ${list.map(card).join("") || `<div class="empty">${esc(emptyText)}</div>`}
+    </section>`;
+
+  const active = (s) => by((t) => t.station === s.id && t.state !== "done" && t.state !== "cancelled");
+  const finished = by((t) => t.state === "done" || t.state === "cancelled");
+
+  view.innerHTML = `
+    <div class="strip">
+      <span class="pill">${badge("Needs you", "warning")} <b>${needs}</b></span>
+      <span class="pill">${badge("Blocked", "critical")} <b>${blocked}</b></span>
+      <span class="pill">${badge("In progress", "accent")} <b>${working}</b></span>
+      <span class="pill">${badge("Queued")} <b>${queued}</b></span>
+    </div>
+    <div class="board">
+      ${stations
+        .map((s) => column(s.id, s.role ? `role <code>${esc(s.role)}</code>${s.gate === "human" ? " · human gate" : ""}` : "human step", active(s), "Nothing here"))
+        .join("")}
+      ${column("finished", "done and cancelled, newest first", finished, "Nothing finished yet")}
+    </div>`;
+}
+
+async function renderTask(id) {
+  const { task, attempts, approvals, trace } = await api(`/api/tasks/${id}`);
+  const attemptHtml = attempts
+    .slice()
+    .reverse()
+    .map((a) => {
+      const outs = Object.entries(a.outputs || {})
+        .map(([name, o]) => `<div class="out-name">${esc(name)} · <code>${esc(o.file)}</code></div><pre>${esc(o.text)}</pre>`)
+        .join("");
+      const checks = (a.checks || [])
+        .map(
+          (c) => `<li><div class="row"><b>${esc(c.name)}</b><span class="muted small">${esc(c.type)}</span>${checkBadge(c.status)}
+            ${c.score != null ? `<span class="small">score ${c.score}</span>` : ""}
+            ${c.run_by_name ? `<span class="muted small">by ${esc(c.run_by_name)}</span>` : ""}</div>
+            ${c.output ? `<pre>${esc(c.output)}</pre>` : ""}</li>`,
+        )
+        .join("");
+      const cost = a.cost_usd != null ? usd(a.cost_usd) : "cost not reported";
+      return `<div class="panel">
+        <div class="panel-head"><b>${esc(a.station)}</b><span class="muted">attempt ${a.n}</span>${badge(a.status, a.status === "passed" ? "good" : a.status === "failed" ? "critical" : "")}
+          <span class="muted small">by ${esc(a.agent_name)} · ${a.started_at ? clock(a.started_at) : ""} · ${esc(cost)}</span></div>
+        ${outs || '<div class="muted small">No outputs yet.</div>'}
+        ${checks ? `<ul class="checks">${checks}</ul>` : ""}
+      </div>`;
+    })
+    .join("");
+  const approvalsHtml = approvals
+    .map((a) => `<li><div class="row">${badge(a.decision === "approved" ? "Approved" : "Rejected", a.decision === "approved" ? "good" : "critical")}
+      <span class="small">at <b>${esc(a.station)}</b> · ${clock(a.at)}</span></div>${a.note ? `<pre>${esc(a.note)}</pre>` : ""}</li>`)
+    .join("");
+  const timeline = trace
+    .map((e) => `<li><span class="t">${clock(e.at)}</span><div><div class="what">${esc(EVENT_LABEL[e.type] || e.type)}</div>
+      <div class="who">${esc(e.actor)}${eventDetail(e) ? " · " + esc(eventDetail(e)) : ""}</div></div></li>`)
+    .join("");
+
+  view.innerHTML = `
+    <a href="#/">← Board</a>
+    <div class="task-head"><h1>#${task.id}</h1>${stateBadge(task.state)}<span class="muted">at <b>${esc(task.station)}</b> · updated ${ago(task.updated_at)} ago</span></div>
+    <div class="brief-box">${esc(task.brief)}</div>
+    ${task.feedback ? `<div class="brief-box feedback"><div class="small muted">Feedback for the next attempt</div><pre>${esc(task.feedback)}</pre></div>` : ""}
+    <div class="two">
+      <div>
+        <h2>Attempts</h2>
+        ${attemptHtml || '<div class="muted">No attempts yet.</div>'}
+        ${approvalsHtml ? `<h2>Human decisions</h2><div class="panel"><ul class="checks">${approvalsHtml}</ul></div>` : ""}
+      </div>
+      <div>
+        <h2>Timeline</h2>
+        <div class="panel"><ol class="timeline">${timeline}</ol></div>
+      </div>
+    </div>`;
+}
+
+async function renderFactory() {
+  const f = await api("/api/factory");
+  const stations = f.stations
+    .map((s) => {
+      const checks = s.checks
+        .map((c) => `<li><b>${esc(c.name)}</b> <span class="muted small">${esc(c.type)}${c.role ? ` by ${esc(c.role)}, ${esc(c.pass)}` : ""}</span></li>`)
+        .join("");
+      const outs = s.outputs.map((o) => `<span class="chip">${esc(o.name)}${o.required ? "" : "?"} <span class="muted">${esc(o.kind)}</span></span>`).join("");
+      return `<div class="station ${s.role ? "" : "human"}">
+        <h3>${esc(s.id)}</h3>
+        <div class="small">${s.role ? `role <code>${esc(s.role)}</code>` : "human step"}${s.gate === "human" && s.role ? " · then human gate" : ""}</div>
+        ${s.description ? `<div class="small muted" style="margin-top:6px">${esc(s.description)}</div>` : ""}
+        ${outs ? `<div class="label">Outputs</div><div class="chips">${outs}</div>` : ""}
+        ${checks ? `<div class="label">Checks, in order</div><ol>${checks}</ol>` : ""}
+        ${s.role ? `<div class="label">On fail</div><div class="small">retry ${s.on_fail.retry}, then ${esc(s.on_fail.then)}</div>` : ""}
+      </div>`;
+    })
+    .join('<div class="arrow" aria-hidden="true">→</div>');
+  const versions = f.versions
+    .map((v) => `<tr><td>${new Date(v.at).toLocaleString()}</td><td><code>${esc(v.hash)}</code></td><td>${esc(v.reason || "")}</td></tr>`)
+    .join("");
+  const roles = Object.entries(f.roles || {})
+    .map(([k, r]) => `<tr><td><code>${esc(k)}</code></td><td>${esc(r.description || "")}</td></tr>`)
+    .join("");
+  view.innerHTML = `
+    <h1>${esc(f.name)}</h1>
+    ${f.description ? `<p class="muted">${esc(f.description)}</p>` : ""}
+    <h2>Stations</h2>
+    <div class="flow">${stations}<div class="arrow" aria-hidden="true">→</div><div class="station"><h3>done</h3><div class="small muted">Ready. tinyfab stops here; a human takes it on.</div></div></div>
+    <h2>Roles</h2>
+    <div class="table-wrap"><table><thead><tr><th>Role</th><th>Description</th></tr></thead><tbody>${roles || '<tr><td colspan="2" class="muted">No roles</td></tr>'}</tbody></table></div>
+    <h2>Versions of factory.yaml</h2>
+    <div class="table-wrap"><table><thead><tr><th>Loaded</th><th>Hash</th><th>Reason</th></tr></thead><tbody>${versions || '<tr><td colspan="3" class="muted">No versions recorded</td></tr>'}</tbody></table></div>
+    <p class="note">tinyfab ${esc(f.version)}</p>`;
+}
+
+async function renderMetrics() {
+  const m = await api("/api/metrics");
+  const last = (n) => m.throughput.slice(-n).reduce((a, d) => a + d.done, 0);
+  const tile = (k, v, s = "") => `<div class="tile"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div>${s ? `<div class="s">${esc(s)}</div>` : ""}</div>`;
+  const st = m.tasks.by_state;
+
+  const stationRows = m.stations
+    .map((s) => {
+      const now = Object.entries(s.now).map(([k, v]) => `${v} ${(STATE[k] || [k])[0].toLowerCase()}`).join(", ") || "–";
+      return `<tr><td><b>${esc(s.id)}</b><div class="small muted">${s.role ? "role " + esc(s.role) : "human step"}</div></td><td>${esc(now)}</td>
+        <td class="num">${s.visits}</td><td class="num">${minutes(s.avg_minutes)}</td><td class="num">${s.attempts}</td><td class="num">${pct(s.first_try_pass_rate)}</td></tr>`;
+    })
+    .join("");
+  const checkRows = m.checks
+    .map((c) => `<tr><td>${esc(c.station)}</td><td><b>${esc(c.name)}</b></td><td>${esc(c.type)}</td><td class="num">${c.runs}</td>
+      <td class="num">${c.passed}</td><td class="num">${c.failed}</td><td class="num">${pct(c.pass_rate)}</td><td class="num">${c.avg_score ?? "–"}</td></tr>`)
+    .join("");
+  const causes = ["spec", "harness", "agent", "other"]
+    .map((c) => `<tr><td>${c}</td><td class="num">${m.failures.tagged[c] || 0}</td></tr>`)
+    .join("");
+  const agentRows = m.agents
+    .map((a) => `<tr><td><b>${esc(a.name)}</b></td><td>${esc(a.roles.join(", ") || "human relay")}</td><td class="num">${a.attempts}</td>
+      <td class="num">${a.graded}</td><td class="num">${usd(a.cost_usd)}</td><td>${ago(a.last_seen)} ago</td></tr>`)
+    .join("");
+
+  view.innerHTML = `
+    <h1>Metrics</h1>
+    <div class="tiles" style="margin-top:14px">
+      ${tile("Tasks", m.tasks.total, `${m.tasks.done} done`)}
+      ${tile("Needs you", st.awaiting_approval || 0, "awaiting approval")}
+      ${tile("Blocked", st.blocked || 0)}
+      ${tile("Done, last 7 days", last(7), `${m.throughput.at(-1).done} today`)}
+      ${tile("Human touchpoints", m.human.touchpoints_per_done_task ?? "–", "decisions per done task")}
+      ${tile("Reported cost", usd(m.cost.reported_usd), `${m.cost.unreported_attempts} of ${m.cost.attempts} attempts unreported`)}
+    </div>
+
+    <h2>Stations</h2>
+    <div class="table-wrap"><table><thead><tr><th>Station</th><th>Now</th><th class="num">Visits</th><th class="num">Avg time</th><th class="num">Attempts</th><th class="num">First-try pass</th></tr></thead><tbody>${stationRows}</tbody></table></div>
+
+    <h2>Checks</h2>
+    <div class="table-wrap"><table><thead><tr><th>Station</th><th>Check</th><th>Type</th><th class="num">Runs</th><th class="num">Passed</th><th class="num">Failed</th><th class="num">Pass rate</th><th class="num">Avg score</th></tr></thead>
+    <tbody>${checkRows || '<tr><td colspan="8" class="muted">No checks run yet</td></tr>'}</tbody></table></div>
+
+    <h2>Failures by root cause</h2>
+    <div class="table-wrap"><table><thead><tr><th>Cause</th><th class="num">Tagged</th></tr></thead><tbody>${causes}
+      <tr><td class="muted">untagged</td><td class="num">${m.failures.untagged}</td></tr></tbody></table></div>
+    <p class="note">${m.failures.failed_attempts} failed attempts. Tag them with <code>failure_tag</code> to see whether specs, the harness or agents need work.</p>
+
+    <h2>Human decisions</h2>
+    <div class="table-wrap"><table><thead><tr><th>Decision</th><th class="num">Count</th></tr></thead><tbody>
+      <tr><td>approved</td><td class="num">${m.human.approvals.approved || 0}</td></tr>
+      <tr><td>rejected</td><td class="num">${m.human.approvals.rejected || 0}</td></tr></tbody></table></div>
+
+    <h2>Agents</h2>
+    <div class="table-wrap"><table><thead><tr><th>Agent</th><th>Roles</th><th class="num">Attempts</th><th class="num">Checks graded</th><th class="num">Reported cost</th><th>Last seen</th></tr></thead>
+    <tbody>${agentRows || '<tr><td colspan="6" class="muted">No agents yet</td></tr>'}</tbody></table></div>
+    <p class="note">Costs are reported by agents, not measured by tinyfab.</p>`;
+}
+
+// ---------- router + live updates ----------
+
+let current = null;
+async function render() {
+  const hash = location.hash || "#/";
+  const task = /^#\/task\/(\d+)$/.exec(hash);
+  const name = task ? "task" : hash === "#/metrics" ? "metrics" : hash === "#/factory" ? "factory" : "board";
+  for (const a of document.querySelectorAll("[data-nav]")) {
+    if (a.dataset.nav === name || (name === "task" && a.dataset.nav === "board")) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  }
+  current = name;
+  try {
+    if (task) await renderTask(task[1]);
+    else if (name === "metrics") await renderMetrics();
+    else if (name === "factory") await renderFactory();
+    else await renderBoard();
+  } catch (e) {
+    view.innerHTML = `<div class="panel">Could not load this view: ${esc(e.message)}</div>`;
+  }
+}
+
+let timer = null;
+function refreshSoon() {
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    if (current !== "factory") render();
+  }, 250);
+}
+
+function connect() {
+  const es = new EventSource("/api/stream");
+  es.onopen = () => {
+    liveEl.textContent = "live";
+    liveEl.className = "live on";
+  };
+  es.onmessage = refreshSoon;
+  es.onerror = () => {
+    liveEl.textContent = "reconnecting";
+    liveEl.className = "live off";
+  };
+}
+
+api("/api/factory")
+  .then((f) => {
+    document.getElementById("factory-name").textContent = f.name;
+    document.title = `${f.name} · tinyfab`;
+  })
+  .catch(() => {});
+window.addEventListener("hashchange", render);
+render();
+connect();
+setInterval(() => current === "board" && render(), 30_000); // keeps "time here" fresh

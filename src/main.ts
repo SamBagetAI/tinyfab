@@ -103,7 +103,7 @@ async function serve(root: string, port: number): Promise<number> {
   const url = `http://127.0.0.1:${running.port}`;
   console.log(`tinyfab ${VERSION}: factory "${factory.name}" (${factory.stations.length} stations)`);
   console.log(`  MCP     ${url}/mcp`);
-  console.log(`  Status  ${url}/`);
+  console.log(`  UI      ${url}/`);
   console.log(`\nKeep ${HUMAN_TOOLS.join(", ")} on "ask every time" in your agent, so each approval is a human click.`);
   console.log(`Run "tinyfab mcp-config" to see how. Ctrl+C to stop.`);
   await new Promise<void>((r) => {

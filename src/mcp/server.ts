@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { Engine, EngineError, FAILURE_CAUSES } from "../engine/engine.js";
 
-export const VERSION = "0.2.0";
+export const VERSION = "0.3.0";
 
 /** Tools that act for a human. Keep them on "ask every time" in your agent. */
 export const HUMAN_TOOLS = ["task_approve", "task_reject", "task_unblock"] as const;

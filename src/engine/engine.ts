@@ -4,6 +4,7 @@ import { dirname, join, relative } from "node:path";
 import type { Db } from "../store/db.js";
 import { type Factory, type Station, looksLikePath, parsePassRule } from "../factory/schema.js";
 import { runCommand } from "./checks.js";
+import { computeMetrics } from "./metrics.js";
 
 export type TaskState =
   | "queued"
@@ -138,7 +139,9 @@ export class Engine {
         gate: s.gate,
         next: this.nextOf(s),
         outputs: s.outputs,
-        checks: s.checks.map((c) => ({ name: c.name, type: c.type })),
+        checks: s.checks.map((c) => ({ name: c.name, type: c.type, ...(c.type === "judge" ? { role: c.role, pass: c.pass } : {}) })),
+        on_fail: s.on_fail,
+        limits: s.limits,
         counts: Object.fromEntries(counts.filter((c) => c.station === s.id).map((c) => [c.state, c.n])),
       })),
     };
@@ -526,6 +529,67 @@ export class Engine {
     this.db.prepare("UPDATE tasks SET state = 'cancelled', claimed_by = NULL, lease_until = NULL, updated_at = ? WHERE id = ?").run(this.ts(), taskId);
     this.event(taskId, "task_cancelled", actor, { reason });
     return this.task(taskId);
+  }
+
+  // ---------- read models for the UI (read-only) ----------
+
+  /** Tasks for the board: active ones plus the most recent finished ones. */
+  board(doneLimit = 30) {
+    this.sweep();
+    const rows = this.db
+      .prepare(
+        `SELECT t.*, ag.name AS agent_name,
+                (SELECT MAX(at) FROM events e WHERE e.task_id = t.id AND e.type = 'task_entered_station') AS entered_at,
+                (SELECT COUNT(*) FROM attempts a WHERE a.task_id = t.id AND a.status != 'working') AS attempts_total,
+                (SELECT name FROM checks c JOIN attempts a ON a.id = c.attempt_id WHERE a.task_id = t.id AND c.status IN ('pending', 'claimed') LIMIT 1) AS waiting_check
+         FROM tasks t LEFT JOIN agents ag ON ag.id = t.claimed_by
+         WHERE t.state NOT IN ('done', 'cancelled')
+            OR t.id IN (SELECT id FROM tasks WHERE state IN ('done', 'cancelled') ORDER BY updated_at DESC LIMIT ?)
+         ORDER BY t.priority DESC, t.id DESC`,
+      )
+      .all(doneLimit);
+    return { stations: this.factory.stations.map((s) => ({ id: s.id, role: s.role ?? null, gate: s.gate, description: s.description ?? null })), tasks: rows };
+  }
+
+  /** One task with output contents, checks, approvals and its full trace, agent ids resolved to names. */
+  taskView(taskId: number) {
+    const detail = this.getTask(taskId);
+    const names = new Map((this.db.prepare("SELECT id, name FROM agents").all() as { id: string; name: string }[]).map((a) => [a.id, a.name]));
+    const MAX = 100_000;
+    const attempts = detail.attempts.map((a) => {
+      const files = (a.outputs ?? {}) as Record<string, string>;
+      const contents = Object.fromEntries(
+        Object.entries(files).map(([name, file]) => {
+          const p = join(this.root, file);
+          const text = existsSync(p) ? readFileSync(p, "utf8") : "(missing file)";
+          return [name, { file, text: text.length > MAX ? text.slice(0, MAX) + "\n[truncated]" : text }];
+        }),
+      );
+      return {
+        ...a,
+        agent_name: names.get(String((a as Record<string, unknown>).agent_id)) ?? String((a as Record<string, unknown>).agent_id),
+        outputs: contents,
+        checks: (a.checks as Record<string, unknown>[]).map((c) => ({ ...c, run_by_name: c.run_by === "tinyfab" ? "tinyfab" : names.get(String(c.run_by)) ?? c.run_by ?? null })),
+      };
+    });
+    return { task: detail.task, attempts, approvals: detail.approvals, trace: this.trace(taskId) };
+  }
+
+  metrics() {
+    this.sweep();
+    return computeMetrics(this.db, this.factory, this.now());
+  }
+
+  factoryVersions(limit = 20) {
+    return this.db.prepare("SELECT id, at, hash, reason FROM factory_versions ORDER BY id DESC LIMIT ?").all(limit);
+  }
+
+  recentEvents(limit = 50) {
+    return (this.db.prepare("SELECT * FROM events ORDER BY id DESC LIMIT ?").all(limit) as { payload_json: string | null }[]).map((r) => ({
+      ...r,
+      payload: r.payload_json ? JSON.parse(r.payload_json) : null,
+      payload_json: undefined,
+    }));
   }
 
   // ---------- internals ----------

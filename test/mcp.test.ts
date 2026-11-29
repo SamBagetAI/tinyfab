@@ -95,7 +95,7 @@ describe("MCP server: three agents run the content factory", () => {
 
   it("serves a plain status page and refuses requests without a session", async () => {
     running = await startServer(makeEngine(tempProject()), 0);
-    const page = await fetch(`http://127.0.0.1:${running.port}/`).then((r) => r.text());
+    const page = await fetch(`http://127.0.0.1:${running.port}/status.txt`).then((r) => r.text());
     expect(page).toContain('factory "content"');
     expect(page).toMatch(/draft\s+role writer/);
     const res = await fetch(`http://127.0.0.1:${running.port}/mcp`, {
