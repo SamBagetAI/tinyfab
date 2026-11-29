@@ -277,6 +277,7 @@ function money(x: number | null): number | null {
 function share(part: number | null, whole: number | null): number | null {
   if (whole == null || whole <= 0) return null;
   return round((part ?? 0) / whole, 2);
+}
 
 /**
  * Consecutive first-try passes, newest first, over judged attempts only (passed or failed).
