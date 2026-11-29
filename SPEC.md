@@ -2,7 +2,7 @@
 
 > MIT licensed. Published on npm as `tinyfab` (name free on npm; the `tinyfab` GitHub account is taken, so the repo lives under our own org). An open-source, local-first tool to run your own factory: you define the work, the stations and the checks; your own agents plug in over MCP; a read-only UI shows status, traces and costs.
 
-Status: 0.1 to 0.4 implemented (2026-11-29); `human` checks and team mode are not built yet. factory_update is a human action (kept on ask), since it can change gates.
+Status: 0.1 to 0.4 implemented (2026-11-29); `human` checks and team mode are not built yet. factory_update is a human action (kept on ask), since it can change gates. Added after the first dogfood run: a separate `test` station in the dev template, human approval notes passed to the next agents, and decision cards at human gates (`decision_card: true`).
 
 ---
 

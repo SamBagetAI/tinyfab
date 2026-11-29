@@ -11,4 +11,6 @@ Turn the brief (an issue) into a plan small enough to build and review in one go
    - Out of scope: what you will not do.
 3. If the issue is too big for one small branch, say so and propose how to split it.
 
+Also output `decision`: the short card the human reads to approve the plan (format in the claim).
+
 Do not write code here. A human approves the plan before building starts.

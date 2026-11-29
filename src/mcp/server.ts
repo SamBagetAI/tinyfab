@@ -106,10 +106,15 @@ export function createSessionServer(engine: Engine): McpServer {
   server.registerTool(
     "task_get",
     {
-      description: "Full detail of one task: attempts, outputs (file paths), evidence, check results and approvals.",
+      description:
+        "Full detail of one task: attempts, outputs (file paths), evidence, check results and approvals. When the task waits for a human, `decision` comes first: the agent's decision card, every check result, the size of the change and the human's notes. Show the human the decision, not the details.",
       inputSchema: { task_id: z.number().int() },
     },
-    ({ task_id }) => run(() => engine.getTask(task_id)),
+    ({ task_id }) =>
+      run(() => {
+        const detail = engine.getTask(task_id);
+        return detail.task.state === "awaiting_approval" ? { decision: engine.gateView(task_id), ...detail } : detail;
+      }),
   );
 
   server.registerTool(
@@ -194,7 +199,7 @@ export function createSessionServer(engine: Engine): McpServer {
     "task_approve",
     {
       description:
-        "HUMAN ACTION. Only call this when the human user explicitly approves this task in the conversation. Passes a human gate and moves the task on.",
+        "HUMAN ACTION. Before asking, show the human the task's decision card (task_get, field `decision`): what changes, their conditions, checks, risk, recommendation. Only call this when the human explicitly approves. Passes a human gate and moves the task on.",
       inputSchema: { task_id: z.number().int(), note: z.string().optional() },
     },
     ({ task_id, note }) => run(() => engine.approve(task_id, note, needAgent())),

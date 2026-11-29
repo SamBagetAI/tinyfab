@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import type { Db } from "../store/db.js";
-import { type Factory, type Station, expandHome, looksLikePath, parseFactory, parsePassRule } from "../factory/schema.js";
+import { DECISION_OUTPUT, DECISION_SECTIONS, type Factory, type Station, expandHome, looksLikePath, parseFactory, parsePassRule } from "../factory/schema.js";
 import { runCommand } from "./checks.js";
 import { computeMetrics } from "./metrics.js";
 
@@ -289,6 +289,7 @@ export class Engine {
       guides: this.guidesFor(role),
       upstream: this.upstreamOutputs(row.id, station.id),
       human_notes: this.humanNotes(row.id),
+      ...(station.decision_card ? { decision_card: { format: DECISION_FORMAT, conditions_to_address: this.humanNotes(row.id) } } : {}),
       feedback: row.feedback,
       previous_attempts: this.previousAttempts(row.id, station.id),
     };
@@ -331,6 +332,10 @@ export class Engine {
     const totalChars = Object.values(outputs).reduce((n, v) => n + v.length, 0);
     const max = station.limits.max_output_chars;
     if (max && totalChars > max) throw new EngineError(`Outputs are ${totalChars} chars, over this station's limit of ${max}. Split the work into smaller tasks.`);
+    if (station.decision_card) {
+      const missingSections = DECISION_SECTIONS.filter((name) => !(name in parseCard(outputs[DECISION_OUTPUT] ?? "")));
+      if (missingSections.length) throw new EngineError(`The decision card is missing: ${missingSections.join(", ")}.\n\n${DECISION_FORMAT}`);
+    }
 
     const attempt = this.db
       .prepare("SELECT id, n FROM attempts WHERE task_id = ? AND station = ? AND status = 'working' ORDER BY id DESC LIMIT 1")
@@ -581,6 +586,57 @@ export class Engine {
     return this.task(taskId);
   }
 
+  /**
+   * What a human needs to decide at a gate, on one screen: the card the last agent wrote,
+   * every latest check result (from tinyfab, not from the agent), the size of the change and the human's own notes.
+   */
+  gateView(taskId: number) {
+    const task = this.task(taskId);
+    const latest = this.db
+      .prepare(
+        `SELECT a.id, a.station, a.outputs_index_json, ag.name AS agent FROM attempts a LEFT JOIN agents ag ON ag.id = a.agent_id
+         WHERE a.id IN (SELECT MAX(id) FROM attempts WHERE task_id = ? AND status = 'passed' GROUP BY station) ORDER BY a.id`,
+      )
+      .all(taskId) as { id: number; station: string; outputs_index_json: string | null; agent: string | null }[];
+    const read = (file: string) => {
+      const p = join(this.root, file);
+      return existsSync(p) ? readFileSync(p, "utf8") : "";
+    };
+    let card: { station: string; by: string | null; sections: Record<string, string>; work: { name: string; text: string }[] } | null = null;
+    let size: { files: number; added: number; removed: number } | null = null;
+    for (const a of latest) {
+      const index: Record<string, string> = a.outputs_index_json ? JSON.parse(a.outputs_index_json) : {};
+      if (index[DECISION_OUTPUT]) {
+        // Short text outputs next to the card (the post, the verdict) so the human reads the work, not only a summary of it.
+        const st = this.factory.stations.find((x) => x.id === a.station);
+        const work = (st?.outputs ?? [])
+          .filter((o) => o.kind === "text" && o.name !== DECISION_OUTPUT && index[o.name])
+          .map((o) => ({ name: o.name, text: read(index[o.name]!) }))
+          .filter((o) => o.text.length <= 2000);
+        card = { station: a.station, by: a.agent, sections: parseCard(read(index[DECISION_OUTPUT])), work };
+      }
+      const station = this.factory.stations.find((s) => s.id === a.station);
+      const diff = station?.outputs.find((o) => o.kind === "diff");
+      if (diff && index[diff.name]) size = diffSize(read(index[diff.name]));
+    }
+    const checks = latest.flatMap((a) =>
+      (this.db.prepare("SELECT name, type, status, score FROM checks WHERE attempt_id = ? ORDER BY idx, id").all(a.id) as {
+        name: string;
+        type: string;
+        status: string;
+        score: number | null;
+      }[]).map((c) => ({ station: a.station, ...c })),
+    );
+    return {
+      task: { id: task.id, brief: task.brief, station: task.station, state: task.state },
+      card,
+      checks,
+      all_checks_passed: checks.length > 0 && checks.every((c) => c.status === "passed"),
+      size,
+      your_notes: this.humanNotes(taskId),
+    };
+  }
+
   // ---------- read models for the UI (read-only) ----------
 
   /** Tasks for the board: active ones plus the most recent finished ones. */
@@ -598,7 +654,12 @@ export class Engine {
          ORDER BY t.priority DESC, t.id DESC`,
       )
       .all(doneLimit);
-    return { stations: this.factory.stations.map((s) => ({ id: s.id, role: s.role ?? null, gate: s.gate, description: s.description ?? null })), tasks: rows };
+    const tasks = (rows as { id: number; state: string }[]).map((t) => {
+      if (t.state !== "awaiting_approval") return t;
+      const g = this.gateView(t.id);
+      return { ...t, recommendation: g.card?.sections.Recommendation?.split("\n")[0] ?? null, all_checks_passed: g.all_checks_passed };
+    });
+    return { stations: this.factory.stations.map((s) => ({ id: s.id, role: s.role ?? null, gate: s.gate, description: s.description ?? null })), tasks };
   }
 
   /** One task with output contents, checks, approvals and its full trace, agent ids resolved to names. */
@@ -624,7 +685,7 @@ export class Engine {
         checks: (a.checks as Record<string, unknown>[]).map((c) => ({ ...c, private_output: c.type === "holdout" ? privateOf(Number(c.id)) : undefined, run_by_name: c.run_by === "tinyfab" ? "tinyfab" : names.get(String(c.run_by)) ?? c.run_by ?? null })),
       };
     });
-    return { task: detail.task, attempts, approvals: detail.approvals, trace: this.trace(taskId) };
+    return { task: detail.task, gate: this.gateView(taskId), attempts, approvals: detail.approvals, trace: this.trace(taskId) };
   }
 
   metrics() {
@@ -871,4 +932,51 @@ function readVerdict(output: string, exitOk: boolean): { pass: boolean; score: n
     }
   }
   return { pass: false, score: null, summary: exitOk ? "scorer printed no verdict line" : "scorer failed" };
+}
+
+export const DECISION_FORMAT = `Write the \`decision\` output as a short decision card for the human, in this exact shape (plain words, a few lines each):
+
+## What changes
+One or two sentences: what is different for the user if this is approved.
+
+## Your conditions
+Each condition the human set (see human_notes), each marked "met" or "not met" with the proof in a few words. "None" if there were none.
+
+## Risk
+Low, medium or high, and why in one line. What could go wrong, and how easy it is to undo.
+
+## Recommendation
+"Approve" or "Reject", and the one reason that matters most.`;
+
+/** Splits a decision card into its sections by heading (any # level), keyed by the canonical section name. */
+export function parseCard(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  let current: string | null = null;
+  for (const line of text.split("\n")) {
+    const h = /^#{1,6}\s*(.+?)\s*#*\s*$/.exec(line);
+    const name = h ? DECISION_SECTIONS.find((n) => n.toLowerCase() === h[1]!.toLowerCase().replace(/:$/, "")) : undefined;
+    if (name) {
+      current = name;
+      out[name] = "";
+    } else if (current) {
+      out[current] += line + "\n";
+    }
+  }
+  for (const k of Object.keys(out)) {
+    out[k] = out[k]!.trim();
+    if (!out[k]) delete out[k];
+  }
+  return out;
+}
+
+function diffSize(diff: string): { files: number; added: number; removed: number } {
+  let files = 0;
+  let added = 0;
+  let removed = 0;
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("diff --git")) files++;
+    else if (line.startsWith("+") && !line.startsWith("+++")) added++;
+    else if (line.startsWith("-") && !line.startsWith("---")) removed++;
+  }
+  return { files, added, removed };
 }

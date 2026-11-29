@@ -9,3 +9,4 @@ You are the tester. You did not build this change, and you do not fix it: you us
 5. Output:
    - `verdict`: `pass` or `fail`, nothing else.
    - `report`: what you ran, what you expected, what you saw (paste short command output). On a fail, say exactly what is wrong; it goes to the builder as feedback.
+   - `decision`: the short card the human reads at merge-ready (format in the claim). Mark each of the human's conditions met or not met, with your proof.

@@ -114,6 +114,7 @@ async function renderBoard() {
     return `<a class="card ${cls}" href="#/task/${t.id}">
       <div class="id">#${t.id}</div>
       <div class="brief">${esc(t.brief)}</div>
+      ${t.recommendation ? `<div class="rec small"><b>Recommendation:</b> ${esc(t.recommendation)}</div>` : ""}
       <div class="meta">${stateBadge(t.state)}<span>${who.replace(/^ · /, "")}</span>
         <span title="Time at this station">${t.state === "done" || t.state === "cancelled" ? ago(t.updated_at) + " ago" : "here " + ago(t.entered_at)}</span>
         ${t.attempts_total ? `<span>${t.attempts_total} attempt${t.attempts_total > 1 ? "s" : ""}</span>` : ""}</div>
@@ -145,7 +146,7 @@ async function renderBoard() {
 }
 
 async function renderTask(id) {
-  const { task, attempts, approvals, trace } = await api(`/api/tasks/${id}`);
+  const { task, gate, attempts, approvals, trace } = await api(`/api/tasks/${id}`);
   const attemptHtml = attempts
     .slice()
     .reverse()
@@ -180,11 +181,14 @@ async function renderTask(id) {
       <div class="who">${esc(e.actor)}${eventDetail(e) ? " · " + esc(eventDetail(e)) : ""}</div></div></li>`)
     .join("");
 
+  const deciding = task.state === "awaiting_approval";
   view.innerHTML = `
     <a href="#/">← Board</a>
     <div class="task-head"><h1>#${task.id}</h1>${stateBadge(task.state)}<span class="muted">at <b>${esc(task.station)}</b> · updated ${ago(task.updated_at)} ago</span></div>
     <div class="brief-box">${esc(task.brief)}</div>
+    ${deciding ? decisionCard(gate) : ""}
     ${task.feedback ? `<div class="brief-box feedback"><div class="small muted">Feedback for the next attempt</div><pre>${esc(task.feedback)}</pre></div>` : ""}
+    ${deciding ? '<details class="details"><summary>All details: attempts, outputs, checks, timeline</summary>' : ""}
     <div class="two">
       <div>
         <h2>Attempts</h2>
@@ -195,7 +199,33 @@ async function renderTask(id) {
         <h2>Timeline</h2>
         <div class="panel"><ol class="timeline">${timeline}</ol></div>
       </div>
-    </div>`;
+    </div>${deciding ? "</details>" : ""}`;
+}
+
+/** The one screen a human needs at a gate. Checks and size come from tinyfab, the rest from the agent's card. */
+function decisionCard(gate) {
+  const sec = (gate.card && gate.card.sections) || {};
+  const block = (title, body) => `<div class="dc-row"><div class="dc-k">${esc(title)}</div><div class="dc-v">${body}</div></div>`;
+  const text = (name) => (sec[name] ? `<div class="pre-line">${esc(sec[name])}</div>` : '<span class="muted">Not written by the agent.</span>');
+  const checks = gate.checks.length
+    ? gate.checks
+        .map((c) => `${badge(`${c.name}${c.score != null ? " " + c.score : ""}`, c.status === "passed" ? "good" : "critical")}`)
+        .join(" ")
+    : '<span class="muted">No checks ran.</span>';
+  const size = gate.size ? `<span class="muted small"> · ${gate.size.files} file${gate.size.files === 1 ? "" : "s"}, +${gate.size.added} / -${gate.size.removed}</span>` : "";
+  const by = gate.card ? `<span class="muted small">Card written by ${esc(gate.card.by || "agent")} at ${esc(gate.card.station)}. Checks and size are measured by tinyfab.</span>` : "";
+  return `<section class="decision" aria-label="Decision">
+    <div class="dc-head"><h2>Your decision</h2>${
+      gate.all_checks_passed ? badge("All checks passed", "good") : gate.checks.length ? badge("Some checks did not pass", "critical") : badge("No checks ran", "warning")
+    }</div>
+    ${block("What changes", text("What changes"))}
+    ${((gate.card && gate.card.work) || []).map((w) => block(w.name, `<pre class="work">${esc(w.text)}</pre>`)).join("")}
+    ${block("Your conditions", text("Your conditions"))}
+    ${block("Checks", `<div class="chips">${checks}</div>${size}`)}
+    ${block("Risk", text("Risk"))}
+    ${block("Recommendation", sec.Recommendation ? `<b class="pre-line">${esc(sec.Recommendation)}</b>` : text("Recommendation"))}
+    <div class="dc-foot">${by}<span class="small">Approve or reject through your agent: "approve task ${gate.task.id}" or "reject task ${gate.task.id}: why".</span></div>
+  </section>`;
 }
 
 async function renderFactory() {

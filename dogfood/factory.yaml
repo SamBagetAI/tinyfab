@@ -26,6 +26,7 @@ stations:
     outputs:
       - { name: plan, kind: text }
     gate: human                    # you approve the plan before any code is written
+    decision_card: true            # with a short card: what changes, risk, recommendation
 
   - id: build
     role: builder
@@ -52,6 +53,7 @@ stations:
     checks:
       - { type: command, name: verdict, run: "node checks/verdict.mjs" }
     on_fail: { retry: 0, then: build }   # a failed test goes back to the builder with the report
+    decision_card: true            # the tester writes the card you see at merge-ready
 
   - id: merge-ready
     description: You review and merge the branch. Reject sends it back to build with your note.

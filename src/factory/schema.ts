@@ -51,6 +51,8 @@ const stationSchema = z.object({
   outputs: z.array(outputSchema).default([]),
   checks: z.array(checkSchema).default([]),
   gate: z.enum(["none", "human"]).default("none"),
+  /** The agent here also writes a short decision card for the human gate that follows. */
+  decision_card: z.boolean().default(false),
   next: z.string().optional(),
   on_fail: z
     .object({
@@ -83,6 +85,10 @@ export type Factory = z.infer<typeof factorySchema>;
 export type Station = Factory["stations"][number];
 export type Check = Station["checks"][number];
 export type OutputSpec = Station["outputs"][number];
+
+export const DECISION_OUTPUT = "decision";
+/** Headings a decision card must have, in this order. */
+export const DECISION_SECTIONS = ["What changes", "Your conditions", "Risk", "Recommendation"] as const;
 
 /** Check types this version can run. Others validate but are refused at load. */
 export const SUPPORTED_CHECKS: ReadonlySet<Check["type"]> = new Set(["command", "judge", "holdout"]);
@@ -119,6 +125,10 @@ export function parseFactory(text: string, root?: string): Factory {
   const factory = parsed.data;
   const problems = semanticProblems(factory, root);
   if (problems.length) throw new FactoryError(problems);
+  // A decision card is one more required output, so claims, limits and storage treat it like any other.
+  for (const st of factory.stations) {
+    if (st.decision_card && !st.outputs.some((o) => o.name === DECISION_OUTPUT)) st.outputs.push({ name: DECISION_OUTPUT, kind: "text", required: true });
+  }
   return factory;
 }
 
@@ -148,6 +158,7 @@ function semanticProblems(f: Factory, root?: string): string[] {
     if (s.role && !roles.has(s.role)) problems.push(`${where}: unknown role "${s.role}"`);
     if (!s.role && s.gate !== "human") problems.push(`${where}: needs a role (agent work) or gate: human (human-only step)`);
     if (!s.role && (s.outputs.length || s.checks.length)) problems.push(`${where}: outputs and checks need a role to produce work`);
+    if (s.decision_card && !s.role) problems.push(`${where}: decision_card needs a role (the agent that writes the card)`);
     if (s.next && s.next !== "done" && !stationIds.has(s.next)) problems.push(`${where}: next "${s.next}" is not a station`);
     if (s.on_fail.then !== "block" && !stationIds.has(s.on_fail.then)) problems.push(`${where}: on_fail.then "${s.on_fail.then}" is not a station or "block"`);
     if (s.instructions && looksLikePath(s.instructions) && root && !existsSync(join(root, s.instructions))) {

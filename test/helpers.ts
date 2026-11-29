@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine } from "../src/engine/engine.js";
@@ -7,10 +7,17 @@ import { openDb } from "../src/store/db.js";
 
 export const TEMPLATES = join(import.meta.dirname, "..", "templates");
 
-/** A temp project folder initialised from a template. */
-export function tempProject(template = "content"): string {
+/**
+ * A temp project folder initialised from a template. Decision cards are switched off
+ * unless asked for, so tests about other features do not have to write one.
+ */
+export function tempProject(template = "content", opts: { decisionCards?: boolean } = {}): string {
   const dir = mkdtempSync(join(tmpdir(), "tinyfab-test-"));
   cpSync(join(TEMPLATES, template), dir, { recursive: true });
+  if (!opts.decisionCards) {
+    const f = join(dir, "factory.yaml");
+    writeFileSync(f, readFileSync(f, "utf8").replace(/^\s*decision_card: true.*\n/gm, ""));
+  }
   return dir;
 }
 

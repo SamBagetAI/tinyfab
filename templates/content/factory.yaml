@@ -41,6 +41,7 @@ stations:
         rubric: rubrics/voice.md
         pass: "score >= 4"
     on_fail: { retry: 2, then: block }
+    decision_card: true            # the writer also writes a short card for your approval
 
   - id: approve
     description: You read the final draft. Approve = ready to publish. Reject = back to drafting with your note.
