@@ -105,6 +105,8 @@ a { color: inherit; }
 .row .t { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .row .t span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .row .from { font: 400 11px var(--mono); color: var(--ink-3); white-space: nowrap; flex: none; }
+/* The latest progress note of a working task: shrinks before the title does, its age never. */
+.row .note { font: 400 11px var(--mono); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 2 auto; }
 .row.needs { background: var(--hat-tint); border-top-color: transparent; }
 .row.needs + .row.needs { border-top-color: var(--rule); }
 .row.needs:hover { background: var(--hat-tint-hover); }
@@ -156,6 +158,7 @@ a { color: inherit; }
   .row { grid-template-columns: 14px 36px minmax(0, 1fr) auto; gap: 8px; min-height: 48px; padding: 0 4px; }
   .row .track { display: none; }
   .row .from { display: none; }
+  .row .note { display: none; }
   .state { font-size: 11px; }
   .state .long { display: none; }
   .state .short { display: inline; }

@@ -257,7 +257,7 @@ One local server process serves MCP (Streamable HTTP on `127.0.0.1`) and the UI.
 | `task_create_at(brief, station, note?, priority?)` | human via agent | Adds a task at any station, past earlier gates |
 | `task_list(filter)` | any | Tasks by station, state, role |
 | `task_claim(role, wait_seconds?)` | agent | Claims the next queued task its role can work; returns task, station instructions, guides, previous attempts and failure feedback. With `wait_seconds` (max 300) the call waits for work instead of returning null; the lease starts when the task is handed over |
-| `task_heartbeat(task_id)` | agent | Renews the lease |
+| `task_heartbeat(task_id, note?)` | agent | Renews the lease. A short `note` (max 200 chars) is recorded as a `task_progress` event and shown on the working row of the board |
 | `task_release(task_id, reason)` | agent | Gives the task back to the queue |
 | `task_submit(task_id, outputs, evidence?, cost?)` | agent | Ends the attempt; tinyfab runs the station checks |
 | `check_claim(role?, wait_seconds?)` | agent | Claims a pending judge check it is allowed to run (never its own work); can wait for one like `task_claim` |

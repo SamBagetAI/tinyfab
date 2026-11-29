@@ -7,7 +7,7 @@ import { Floor } from "@/floor/Floor";
 import { FloorError } from "@/floor/FloorError";
 import { floorModel, type Metrics } from "@/floor/model";
 import type { Live } from "@/lib/api";
-import { type Board, type Cell, doneCountOf, listModel, type Row } from "@/lib/board";
+import { ago, type Board, type Cell, doneCountOf, listModel, type Row } from "@/lib/board";
 import { taskHref } from "./TaskPage";
 
 export interface Factory {
@@ -81,6 +81,8 @@ function TaskRow({ row }: { row: Row }) {
       <span className="t">
         <span>{row.title}</span>
         {row.from ? <span className="from">from #{row.from}</span> : null}
+        {row.note ? <span className="note">{row.note}</span> : null}
+        {row.note && row.noteAt ? <NoteAge at={row.noteAt} /> : null}
       </span>
       <Track cells={row.track} />
       <span className={`state${needs ? " needs" : ""}`}>
@@ -92,6 +94,26 @@ function TaskRow({ row }: { row: Row }) {
       </span>
     </a>
   );
+}
+
+/** "40s ago" after the progress note, ticking every 10 seconds so it moves between board updates. */
+function NoteAge({ at }: { at: string }) {
+  const now = useNow(10_000);
+  const words = ago(at, now);
+  return words ? (
+    <time className="from" dateTime={at}>
+      {words}
+    </time>
+  ) : null;
+}
+
+function useNow(everyMs: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), everyMs);
+    return () => clearInterval(t);
+  }, [everyMs]);
+  return now;
 }
 
 function Track({ cells }: { cells: Cell[] }) {
