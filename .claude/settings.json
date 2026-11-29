@@ -1,0 +1,5 @@
+{
+  "permissions": {
+    "ask": ["mcp__tinyfab__task_approve", "mcp__tinyfab__task_reject", "mcp__tinyfab__task_unblock"]
+  }
+}
