@@ -105,4 +105,19 @@ describe("MCP server: three agents run the content factory", () => {
     });
     expect(res.status).toBe(400);
   });
+
+  it("files found work with found_in and tells claiming agents about it", async () => {
+    running = await startServer(makeEngine(tempProject()), 0);
+    const writer = await connect(running.port);
+    await call(writer, "agent_register", { name: "writer-1", roles: ["writer"] });
+    const parent = await call(writer, "task_create", { brief: "Post about factories", station: "draft" });
+    const claim = await call(writer, "task_claim", { role: "writer" });
+    expect(claim.new_work).toContain(`found_in: ${parent.id}`);
+
+    const child = await call(writer, "task_create", { brief: `Found while working on task ${parent.id}: fix the footer`, found_in: parent.id });
+    expect(child).toMatchObject({ found_in: parent.id, station: "brief", state: "awaiting_approval" });
+    expect(await call(writer, "task_create", { brief: "x", found_in: 999 })).toHaveProperty("error");
+    const detail = await call(writer, "task_get", { task_id: parent.id });
+    expect(detail.follow_ups).toMatchObject([{ id: child.id, state: "awaiting_approval" }]);
+  });
 });

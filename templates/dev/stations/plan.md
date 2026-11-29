@@ -14,3 +14,7 @@ Turn the brief (an issue) into a plan small enough to build and review in one go
 Also output `decision`: the short card the human reads to approve the plan (format in the claim).
 
 Do not write code here. A human approves the plan before building starts.
+
+## Work found along the way
+
+Found other work that is not part of this task? File it with `task_create` and `found_in` set to this task's id, with a brief starting "Found while working on task N:". Do not do it in this task. The new task starts at the first station and waits for a person like any other.

@@ -11,3 +11,7 @@ Write one draft that fulfils the brief.
 7. Submit. A length check runs first, then a reviewer agent grades claims and voice. On a fail you get their comments and can retry.
 
 Do not publish or send anything. Your job ends at the draft.
+
+## Work found along the way
+
+Found other work that is not part of this task? File it with `task_create` and `found_in` set to this task's id, with a brief starting "Found while working on task N:". Do not do it in this task. The new task starts at the first station and waits for a person like any other.

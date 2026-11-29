@@ -11,3 +11,7 @@ Implement the approved plan (in `upstream`, from the plan station) on a new loca
    - `summary`: what changed and why, and anything that differs from the plan.
    - `diff`: `git diff <main>...<branch>`.
 6. Submit. tinyfab runs the checks in a clean checkout of your branch, then a reviewer agent grades the diff. On a fail you get the output and the reviewer's comments.
+
+## Work found along the way
+
+Found other work that is not part of this task? File it with `task_create` and `found_in` set to this task's id, with a brief starting "Found while working on task N:". Do not do it in this task. The new task starts at the first station and waits for a person like any other.

@@ -240,7 +240,7 @@ One local server process serves MCP (Streamable HTTP on `127.0.0.1`) and the UI.
 | `agent_register(name, roles[])` | agent | Opens a session; returns an agent id used in every later call |
 | `factory_describe()` | any | Stations, roles, checks (holdout details hidden), current counts |
 | `factory_update(patch, reason)` | any | Proposes an edit to `factory.yaml`; validated, written, logged as an event |
-| `task_create(brief, station?, priority?)` | any | Adds a task (default: first station) |
+| `task_create(brief, station?, priority?, found_in?)` | any | Adds a task (default: first station). `found_in` links work found while doing another task; such a task starts at the first station |
 | `task_list(filter)` | any | Tasks by station, state, role |
 | `task_claim(role)` | agent | Claims the next queued task its role can work; returns task, station instructions, guides, previous attempts and failure feedback |
 | `task_heartbeat(task_id)` | agent | Renews the lease |
@@ -265,7 +265,7 @@ One local server process serves MCP (Streamable HTTP on `127.0.0.1`) and the UI.
 
 ## 7. Data model (SQLite)
 
-- `tasks` (id, brief, station, state, priority, created_at, updated_at)
+- `tasks` (id, brief, station, state, priority, created_at, updated_at, found_in: the task this work was found in, or null)
 - `attempts` (id, task_id, station, agent_id, started_at, ended_at, outputs_index_json, evidence_json, cost_usd, tokens_in, tokens_out)
 
 Outputs are stored as plain files, SQLite keeps only the index:

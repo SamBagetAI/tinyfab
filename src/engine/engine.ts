@@ -30,6 +30,8 @@ export interface TaskRow {
   feedback: string | null;
   created_at: string;
   updated_at: string;
+  /** The task an agent was working on when it found this work, or null. */
+  found_in: number | null;
 }
 
 export interface AgentRow {
@@ -179,18 +181,27 @@ export class Engine {
 
   // ---------- tasks ----------
 
-  createTask(actor: string, brief: string, stationId?: string, priority = 0): TaskRow {
+  createTask(actor: string, brief: string, stationId?: string, priority = 0, foundIn?: number): TaskRow {
     this.sweep();
     if (!brief.trim()) throw new EngineError("brief must not be empty");
     const station = stationId ? this.station(stationId) : this.factory.stations[0]!;
+    if (foundIn !== undefined) {
+      // Checked before anything is written: an unknown parent leaves no task and no event.
+      this.task(foundIn);
+      // Found work starts at the first station, so it cannot skip the first gate.
+      if (station.id !== this.factory.stations[0]!.id) {
+        throw new EngineError(`A task with found_in starts at the first station ("${this.factory.stations[0]!.id}")`);
+      }
+    }
     const at = this.ts();
     const res = this.db
       .prepare(
-        "INSERT INTO tasks (brief, station, state, priority, created_at, updated_at) VALUES (?, ?, 'queued', ?, ?, ?)",
+        "INSERT INTO tasks (brief, station, state, priority, created_at, updated_at, found_in) VALUES (?, ?, 'queued', ?, ?, ?, ?)",
       )
-      .run(brief, station.id, priority, at, at);
+      .run(brief, station.id, priority, at, at, foundIn ?? null);
     const id = Number(res.lastInsertRowid);
-    this.event(id, "task_created", actor, { brief, station: station.id, priority });
+    this.event(id, "task_created", actor, { brief, station: station.id, priority, ...(foundIn !== undefined ? { found_in: foundIn } : {}) });
+    if (foundIn !== undefined) this.event(foundIn, "follow_up_filed", actor, { task: id, brief });
     this.enterStation(id, station.id, null, actor);
     return this.task(id);
   }
@@ -227,8 +238,17 @@ export class Engine {
       )
       .all(taskId) as Record<string, unknown>[];
     const approvals = this.db.prepare("SELECT * FROM approvals WHERE task_id = ? ORDER BY id").all(taskId);
+    const found_in =
+      task.found_in === null
+        ? null
+        : ((this.db.prepare("SELECT id, brief, state FROM tasks WHERE id = ?").get(task.found_in) as { id: number; brief: string; state: string } | undefined) ?? null);
+    const follow_ups = this.db
+      .prepare("SELECT id, brief, station, state FROM tasks WHERE found_in = ? ORDER BY id")
+      .all(taskId) as { id: number; brief: string; station: string; state: string }[];
     return {
       task,
+      found_in,
+      follow_ups,
       attempts: attempts.map((a) => ({
         ...a,
         outputs: a.outputs_index_json ? JSON.parse(String(a.outputs_index_json)) : null,
@@ -292,6 +312,7 @@ export class Engine {
       ...(station.decision_card ? { decision_card: { format: DECISION_FORMAT, conditions_to_address: this.humanNotes(row.id) } } : {}),
       feedback: row.feedback,
       previous_attempts: this.previousAttempts(row.id, station.id),
+      new_work: `Found work outside this task? Call task_create with found_in: ${row.id}. Do not do it here.`,
     };
   }
 
@@ -685,7 +706,15 @@ export class Engine {
         checks: (a.checks as Record<string, unknown>[]).map((c) => ({ ...c, private_output: c.type === "holdout" ? privateOf(Number(c.id)) : undefined, run_by_name: c.run_by === "tinyfab" ? "tinyfab" : names.get(String(c.run_by)) ?? c.run_by ?? null })),
       };
     });
-    return { task: detail.task, gate: this.gateView(taskId), attempts, approvals: detail.approvals, trace: this.trace(taskId) };
+    return {
+      task: detail.task,
+      found_in: detail.found_in,
+      follow_ups: detail.follow_ups,
+      gate: this.gateView(taskId),
+      attempts,
+      approvals: detail.approvals,
+      trace: this.trace(taskId),
+    };
   }
 
   metrics() {

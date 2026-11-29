@@ -100,4 +100,18 @@ describe("read-only UI server", () => {
     expect(text).toContain('"type":"task_created"');
     await reader.cancel();
   });
+
+  it("shows found work on the child and follow-ups on the parent", async () => {
+    const e = makeEngine(tempProject());
+    const parent = e.createTask("agent:sam", "Post about factories", "draft");
+    const child = e.createTask("agent:writer-1", "Found while working on task 1: fix the footer", undefined, 0, parent.id);
+    running = await startServer(e, 0);
+
+    const c = await get(`/api/tasks/${child.id}`).then((r) => r.json());
+    expect(c.found_in).toEqual({ id: parent.id, brief: "Post about factories", state: "queued" });
+    const p = await get(`/api/tasks/${parent.id}`).then((r) => r.json());
+    expect(p.follow_ups).toMatchObject([{ id: child.id, station: "brief", state: "awaiting_approval" }]);
+    expect(p.trace.at(-1)).toMatchObject({ type: "follow_up_filed", payload: { task: child.id } });
+    expect((await fetch(`http://127.0.0.1:${running.port}/api/tasks/${child.id}`, { method: "POST" })).status).not.toBe(200);
+  });
 });

@@ -14,7 +14,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   lease_until TEXT,
   feedback TEXT,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  found_in INTEGER REFERENCES tasks(id)
 );
 CREATE TABLE IF NOT EXISTS attempts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -122,4 +123,6 @@ function migrate(db: Db) {
   if (!cols.has("role")) db.exec("ALTER TABLE checks ADD COLUMN role TEXT");
   if (!cols.has("lease_until")) db.exec("ALTER TABLE checks ADD COLUMN lease_until TEXT");
   if (!cols.has("private_output")) db.exec("ALTER TABLE checks ADD COLUMN private_output TEXT");
+  const taskCols = new Set((db.prepare("PRAGMA table_info(tasks)").all() as { name: string }[]).map((c) => c.name));
+  if (!taskCols.has("found_in")) db.exec("ALTER TABLE tasks ADD COLUMN found_in INTEGER REFERENCES tasks(id)");
 }
