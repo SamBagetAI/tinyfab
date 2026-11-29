@@ -89,8 +89,6 @@ a { color: inherit; }
 
 /* ---------- floor ---------- */
 .floor-wrap { padding: 24px 24px 8px; }
-.floor { overflow-x: auto; overscroll-behavior-x: contain; border: 1px solid var(--rule); background: var(--paper-2); }
-.floor:empty { min-height: 214px; }
 
 /* ---------- list ---------- */
 .list { padding: 8px 24px 32px; }
