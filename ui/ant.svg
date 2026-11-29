@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 180" width="240" height="180" role="img" aria-label="tinyfab's mascot: a worker ant in a hard hat, carrying a checked box along a conveyor belt">
+  <title>tinyfab ant</title>
+  <style>
+    /* The ant walks in place on a moving belt: legs step, body bobs, antennae sway, eyes blink,
+       and boxes ride the belt behind it, one still waiting for its check (no mark yet). */
+    .belt { animation: belt 1.2s linear infinite; }
+    .roller { transform-box: fill-box; transform-origin: 50% 50%; animation: spin 1.2s linear infinite; }
+    .bob { animation: bob 0.6s ease-in-out infinite; }
+    .leg-a { transform-box: fill-box; transform-origin: 50% 0%; animation: step 0.6s ease-in-out infinite; }
+    .leg-b { transform-box: fill-box; transform-origin: 50% 0%; animation: step 0.6s ease-in-out infinite reverse; }
+    .antenna { transform-box: fill-box; transform-origin: 0% 100%; animation: sway 2.4s ease-in-out infinite; }
+    .boxes { animation: ride 4.8s linear infinite; }
+    .blink { transform-box: fill-box; transform-origin: 50% 50%; animation: blink 4.8s infinite; }
+    @keyframes belt { from { stroke-dashoffset: 0 } to { stroke-dashoffset: 16 } }
+    @keyframes spin { to { transform: rotate(-360deg) } }
+    @keyframes bob { 0%, 100% { transform: translateY(0) } 50% { transform: translateY(-2.5px) } }
+    @keyframes step { 0%, 100% { transform: rotate(-14deg) } 50% { transform: rotate(14deg) } }
+    @keyframes sway { 0%, 100% { transform: rotate(-6deg) } 50% { transform: rotate(6deg) } }
+    @keyframes ride { from { transform: translateX(0) } to { transform: translateX(-64px) } }
+    @keyframes blink { 0%, 92%, 100% { transform: scaleY(1) } 95% { transform: scaleY(0.1) } }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important } }
+  </style>
+
+  <!-- the conveyor belt and its rollers -->
+  <rect x="10" y="150" width="220" height="18" rx="9" fill="#e9e2d3" stroke="#1d1b18" stroke-width="3"/>
+  <path class="belt" d="M20 150 H220" stroke="#c9c0ad" stroke-width="4" stroke-dasharray="8 8"/>
+  <g fill="#fff" stroke="#1d1b18" stroke-width="2.5">
+    <g class="roller"><circle cx="30" cy="159" r="5"/><path d="M27 159 H33"/></g>
+    <g class="roller"><circle cx="120" cy="159" r="5"/><path d="M117 159 H123"/></g>
+    <g class="roller"><circle cx="210" cy="159" r="5"/><path d="M207 159 H213"/></g>
+  </g>
+
+  <!-- boxes riding behind the ant: one checked, one still waiting for its check -->
+  <g class="boxes">
+    <g>
+      <rect x="22" y="126" width="24" height="22" rx="3" fill="#f2c979" stroke="#1d1b18" stroke-width="2.5"/>
+      <path d="M28 137 l4 4 l8 -9" fill="none" stroke="#0ca30c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g>
+      <rect x="86" y="126" width="24" height="22" rx="3" fill="#f2c979" stroke="#1d1b18" stroke-width="2.5"/>
+      <path d="M92 137 h12" stroke="#d9a94d" stroke-width="3" stroke-linecap="round"/>
+    </g>
+  </g>
+
+  <g class="bob">
+    <!-- six legs: three step forward while three step back -->
+    <g stroke="#1d1b18" stroke-width="3.5" stroke-linecap="round" fill="none">
+      <path class="leg-a" d="M142 118 l-8 30"/>
+      <path class="leg-b" d="M158 118 l0 30"/>
+      <path class="leg-a" d="M172 116 l8 32"/>
+      <path class="leg-b" d="M146 120 l-12 28" opacity="0.45"/>
+      <path class="leg-a" d="M160 120 l2 28" opacity="0.45"/>
+      <path class="leg-b" d="M174 118 l12 30" opacity="0.45"/>
+    </g>
+
+    <!-- abdomen, waist and thorax -->
+    <ellipse cx="128" cy="108" rx="22" ry="17" fill="#5b3a29" stroke="#1d1b18" stroke-width="3"/>
+    <path d="M114 101 q14 -6 28 0" fill="none" stroke="#7a5240" stroke-width="3" stroke-linecap="round"/>
+    <ellipse cx="158" cy="110" rx="14" ry="11" fill="#5b3a29" stroke="#1d1b18" stroke-width="3"/>
+
+    <!-- two arms hold the checked box over its head -->
+    <g stroke="#1d1b18" stroke-width="3.5" stroke-linecap="round" fill="none">
+      <path d="M160 102 l-6 -30"/>
+      <path d="M168 104 l10 -32"/>
+    </g>
+    <rect x="146" y="50" width="38" height="26" rx="4" fill="#f2c979" stroke="#1d1b18" stroke-width="3"/>
+    <path d="M156 63 l6 6 l12 -13" fill="none" stroke="#0ca30c" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- head with a hard hat, antennae and eyes -->
+    <circle cx="188" cy="100" r="15" fill="#6d4633" stroke="#1d1b18" stroke-width="3"/>
+    <g class="antenna" stroke="#1d1b18" stroke-width="3" stroke-linecap="round" fill="none">
+      <path d="M194 87 q10 -12 22 -12"/>
+      <circle cx="217" cy="75" r="2.5" fill="#1d1b18"/>
+    </g>
+    <path d="M172 92 q16 -22 32 0 Z" fill="#fab219" stroke="#1d1b18" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M168 93 h40" stroke="#1d1b18" stroke-width="3.5" stroke-linecap="round"/>
+    <g class="blink">
+      <circle cx="193" cy="101" r="5.5" fill="#fff" stroke="#1d1b18" stroke-width="2"/>
+      <circle cx="195" cy="102" r="2.4" fill="#1d1b18"/>
+    </g>
+    <path d="M186 110 q5 4 10 0" fill="none" stroke="#1d1b18" stroke-width="2.5" stroke-linecap="round"/>
+  </g>
+</svg>
