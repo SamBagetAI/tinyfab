@@ -216,8 +216,8 @@ claims and leases stand as before.
 Agents should still call `task_heartbeat` on long work. Pass a short `note` (at most 200
 characters, for example "running tests" or "rebasing onto main") to say what you are doing now: it
 is recorded as a `task_progress` event, and the home list shows the latest note of the current
-attempt and its age on the working row, after the title ("running tests · 40s ago"; not on a phone). A new
-claim starts without the last agent's note. A heartbeat without a note records nothing. A client that never opens the event stream
+attempt and its age on the working row, after the title ("running tests · 40s ago"; not on a phone). The note is the agent's own
+words, not checked by tinyfab. A new claim starts without the last agent's note. A heartbeat without a note records nothing. A client that never opens the event stream
 and never sends DELETE is not noticed when it goes away; its work comes back when the lease ends. A
 living agent whose connection is gone for over 60 s (a laptop asleep) loses its claim: its submit is
 refused with "not claimed by you", and it claims again.
