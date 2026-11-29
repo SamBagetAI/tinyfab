@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { Engine, EngineError } from "../src/engine/engine.js";
 import { openDb } from "../src/store/db.js";
-import { makeEngine, tempProject } from "./helpers.js";
+import { createAt, makeEngine, tempProject } from "./helpers.js";
 
 const LONG = "x".repeat(1400);
 const SHORT = "Short post. One idea. A question?";
@@ -111,7 +111,7 @@ describe("engine: content factory end to end", () => {
   it("never lets an agent grade its own work, even with both roles or a new session", async () => {
     const e = makeEngine(tempProject());
     const both = e.registerAgent("solo", ["writer", "reviewer"]);
-    const t = e.createTask("x", "brief", "draft");
+    const t = createAt(e, "brief", "draft");
     e.claim(both.id, "writer");
     await e.submit(both.id, t.id, { text: SHORT, sources: "s" });
     expect(e.claimCheck(both.id)).toBeNull();
@@ -127,7 +127,7 @@ describe("engine: content factory end to end", () => {
     const w = e.registerAgent("w", ["writer"]);
     const r1 = e.registerAgent("r1", ["reviewer"]);
     const r2 = e.registerAgent("r2", ["reviewer"]);
-    const t = e.createTask("x", "brief", "draft");
+    const t = createAt(e, "brief", "draft");
     e.claim(w.id, "writer");
     await e.submit(w.id, t.id, { text: SHORT, sources: "s" });
     const j = e.claimCheck(r1.id)!;
@@ -183,7 +183,7 @@ describe("engine: content factory end to end", () => {
     const e = makeEngine(tempProject());
     const w = e.registerAgent("w", ["writer"]);
     const r = e.registerAgent("r", ["reviewer"]);
-    const t = e.createTask("x", "brief", "draft");
+    const t = createAt(e, "brief", "draft");
     e.claim(w.id, "writer");
     await e.submit(w.id, t.id, { text: SHORT, sources: "s" });
     e.cancel("agent:w", t.id, "changed my mind");
@@ -194,7 +194,7 @@ describe("engine: content factory end to end", () => {
     const e = makeEngine(tempProject());
     const w = e.registerAgent("w", ["writer"]);
     const h = e.registerAgent("h", []);
-    const t = e.createTask("x", "brief", "draft");
+    const t = createAt(e, "brief", "draft");
     for (let i = 0; i < 3; i++) {
       e.claim(w.id, "writer");
       await e.submit(w.id, t.id, { text: LONG });
@@ -214,7 +214,7 @@ describe("engine: content factory end to end", () => {
     let now = new Date("2026-01-01T10:00:00Z");
     const e = makeEngine(tempProject(), () => now);
     const w = e.registerAgent("w", ["writer"]);
-    const t = e.createTask("x", "brief", "draft");
+    const t = createAt(e, "brief", "draft");
     e.claim(w.id, "writer");
     now = new Date("2026-01-01T10:31:00Z");
     expect(e.getTask(t.id).task.state).toBe("queued");
@@ -230,7 +230,7 @@ describe("engine: content factory end to end", () => {
     expect(() => e.claim(w1.id, "reviewer")).toThrow(/did not register role/);
     expect(() => e.claimCheck(w1.id, "reviewer")).toThrow(/did not register role/);
 
-    const t = e.createTask("x", "brief", "draft");
+    const t = createAt(e, "brief", "draft");
     e.claim(w1.id, "writer");
     await expect(e.submit(w2.id, t.id, { text: SHORT })).rejects.toThrow(/not claimed by you/);
     await expect(e.submit(w1.id, t.id, {})).rejects.toThrow(/Missing required output\(s\): text/);
@@ -279,7 +279,7 @@ stations:
 describe("engine: work found along the way", () => {
   it("links a found task to its parent, writes both events and starts at the first station", () => {
     const e = makeEngine(tempProject());
-    const parent = e.createTask("x", "parent brief", "draft");
+    const parent = createAt(e, "parent brief", "draft");
     const plain = e.createTask("x", "plain brief");
     const child = e.createTask("agent:w", "Found while working on task 1: fix the footer", undefined, 0, parent.id);
 
@@ -302,7 +302,7 @@ describe("engine: work found along the way", () => {
 
   it("refuses an unknown parent or a later station, and writes nothing", () => {
     const e = makeEngine(tempProject());
-    const parent = e.createTask("x", "parent", "draft");
+    const parent = createAt(e, "parent", "draft");
     const count = () => (e.recentEvents(1000) as unknown[]).length;
     const before = count();
     expect(() => e.createTask("x", "found", undefined, 0, 999)).toThrow(EngineError);
@@ -314,7 +314,7 @@ describe("engine: work found along the way", () => {
   it("tells claiming agents how to file found work", () => {
     const e = makeEngine(tempProject());
     const w = e.registerAgent("w", ["writer"]);
-    const t = e.createTask("x", "brief", "draft");
+    const t = createAt(e, "brief", "draft");
     expect(e.claim(w.id, "writer")!.new_work).toContain(`found_in: ${t.id}`);
   });
 
@@ -400,3 +400,33 @@ stations:
     expect(e.trace(t.id).some((x) => x.type === "output_written")).toBe(false);
   });
 });
+
+describe("engine: new tasks start at the first station", () => {
+  it("refuses an agent creating a task past the first station, and writes nothing", () => {
+    for (const [template, later, first] of [["dev", "build", "plan"], ["content", "draft", "brief"]] as const) {
+      const e = makeEngine(tempProject(template));
+      const count = () => (e.recentEvents(1000) as unknown[]).length;
+      const before = count();
+      expect(() => e.createTask("agent:w", "skip the gate", later)).toThrow(
+        `Agents can only create tasks at the first station ("${first}"). A human can place a task elsewhere with task_create_at.`,
+      );
+      expect(e.listTasks()).toEqual([]);
+      expect(count()).toBe(before);
+      expect(e.createTask("agent:w", "no station").station).toBe(first);
+      expect(e.createTask("agent:w", "first by name", first).station).toBe(first);
+    }
+  });
+
+  it("lets a human place a task at a later station, recorded as a human action", () => {
+    const e = makeEngine(tempProject("dev"));
+    const via = e.registerAgent("sam", []);
+    const t = e.createTaskAt("Settled plan, build it", "build", "plan agreed in chat", via.id);
+    expect(t).toMatchObject({ station: "build", state: "queued" });
+    const created = e.trace(t.id).find((ev) => ev.type === "task_created")!;
+    expect(created.actor).toBe("human(via sam)");
+    expect(created.payload).toMatchObject({ station: "build", note: "plan agreed in chat", via_agent_id: via.id });
+    expect(() => e.createTaskAt("x", "build", undefined, "a_nobody")).toThrow(/Unknown agent/);
+    expect(() => e.createTaskAt("x", "nowhere", undefined, via.id)).toThrow(EngineError);
+  });
+});
+

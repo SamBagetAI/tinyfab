@@ -194,18 +194,34 @@ export class Engine {
 
   // ---------- tasks ----------
 
+  /**
+   * Adds a task at the first station. Agents cannot place a task further down the line, so every new task
+   * meets the factory's first gate; a human places one elsewhere with `createTaskAt`.
+   */
   createTask(actor: string, brief: string, stationId?: string, priority = 0, foundIn?: number): TaskRow {
     this.sweep();
     if (!brief.trim()) throw new EngineError("brief must not be empty");
-    const station = stationId ? this.station(stationId) : this.factory.stations[0]!;
-    if (foundIn !== undefined) {
-      // Checked before anything is written: an unknown parent leaves no task and no event.
-      this.task(foundIn);
-      // Found work starts at the first station, so it cannot skip the first gate.
-      if (station.id !== this.factory.stations[0]!.id) {
-        throw new EngineError(`A task with found_in starts at the first station ("${this.factory.stations[0]!.id}")`);
-      }
+    const first = this.factory.stations[0]!;
+    // Checked before anything is written: a refused call leaves no task and no event.
+    if (stationId !== undefined && this.station(stationId).id !== first.id) {
+      throw new EngineError(
+        `Agents can only create tasks at the first station ("${first.id}"). A human can place a task elsewhere with task_create_at.`,
+      );
     }
+    if (foundIn !== undefined) this.task(foundIn);
+    return this.insertTask(actor, brief, first, priority, foundIn, {});
+  }
+
+  /** Human action (relayed by an agent): adds a task at any station, past the first gate if the human says so. */
+  createTaskAt(brief: string, stationId: string, note: string | undefined, viaAgentId: string, priority = 0): TaskRow {
+    this.sweep();
+    const via = this.agent(viaAgentId);
+    if (!brief.trim()) throw new EngineError("brief must not be empty");
+    const station = this.station(stationId);
+    return this.insertTask(`human(via ${via.name})`, brief, station, priority, undefined, { note: note ?? null, via_agent_id: via.id });
+  }
+
+  private insertTask(actor: string, brief: string, station: Station, priority: number, foundIn: number | undefined, extra: Record<string, unknown>): TaskRow {
     const at = this.ts();
     const res = this.db
       .prepare(
@@ -213,7 +229,7 @@ export class Engine {
       )
       .run(brief, station.id, priority, at, at, foundIn ?? null);
     const id = Number(res.lastInsertRowid);
-    this.event(id, "task_created", actor, { brief, station: station.id, priority, ...(foundIn !== undefined ? { found_in: foundIn } : {}) });
+    this.event(id, "task_created", actor, { brief, station: station.id, priority, ...(foundIn !== undefined ? { found_in: foundIn } : {}), ...extra });
     if (foundIn !== undefined) this.event(foundIn, "follow_up_filed", actor, { task: id, brief });
     this.enterStation(id, station.id, null, actor);
     return this.task(id);

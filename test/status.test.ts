@@ -6,7 +6,7 @@ import { loadFactory } from "../src/factory/schema.js";
 import { main, status } from "../src/main.js";
 import { statusText } from "../src/status.js";
 import { canOpenImmutable, openDb, openDbReadOnly, READ_BUSY_TIMEOUT_MS } from "../src/store/db.js";
-import { tempProject } from "./helpers.js";
+import { createAt, tempProject } from "./helpers.js";
 
 function fileEngine(root: string, now?: () => Date) {
   const db = openDb(join(root, ".tinyfab", "tinyfab.db"));
@@ -28,8 +28,8 @@ describe("tinyfab status", () => {
   it("prints one line per station, the same text as the server page", () => {
     const root = tempProject();
     const { db, engine } = fileEngine(root);
-    engine.createTask("x", "first", "draft");
-    engine.createTask("x", "second", "draft");
+    createAt(engine, "first", "draft");
+    createAt(engine, "second", "draft");
     engine.createTask("x", "third");
     const serverText = statusText(engine);
     db.close();
@@ -45,7 +45,7 @@ describe("tinyfab status", () => {
     const root = tempProject();
     const { db, engine } = fileEngine(root, () => new Date("2020-01-01T00:00:00Z"));
     const w = engine.registerAgent("w", ["writer"]);
-    engine.createTask("x", "stale", "draft");
+    createAt(engine, "stale", "draft");
     engine.claim(w.id, "writer"); // lease long expired by now
     db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
     db.close();
@@ -109,8 +109,8 @@ describe("tinyfab status", () => {
   it("prints the board through the CLI entry point when there are tasks", async () => {
     const root = tempProject();
     const { db, engine } = fileEngine(root);
-    engine.createTask("x", "first", "draft");
-    engine.createTask("x", "second", "draft");
+    createAt(engine, "first", "draft");
+    createAt(engine, "second", "draft");
     engine.createTask("x", "third");
     db.close();
 

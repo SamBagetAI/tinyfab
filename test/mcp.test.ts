@@ -39,7 +39,7 @@ describe("MCP server: three agents run the content factory", () => {
     const tools = (await writer.listTools()).tools.map((t) => t.name).sort();
     expect(tools).toEqual([
       "agent_register", "check_claim", "check_report", "factory_describe", "factory_update", "failure_tag", "task_approve", "task_cancel", "task_claim",
-      "task_create", "task_get", "task_heartbeat", "task_list", "task_reject", "task_release",
+      "task_create", "task_create_at", "task_get", "task_heartbeat", "task_list", "task_reject", "task_release",
       "task_submit", "task_unblock", "trace_get",
     ]);
 
@@ -111,7 +111,7 @@ describe("MCP server: three agents run the content factory", () => {
     running = await startServer(makeEngine(tempProject()), 0);
     const writer = await connect(running.port);
     await call(writer, "agent_register", { name: "writer-1", roles: ["writer"] });
-    const parent = await call(writer, "task_create", { brief: "Post about factories", station: "draft" });
+    const parent = await call(writer, "task_create_at", { brief: "Post about factories", station: "draft" });
     const claim = await call(writer, "task_claim", { role: "writer" });
     expect(claim.new_work).toContain(`found_in: ${parent.id}`);
 
@@ -120,6 +120,30 @@ describe("MCP server: three agents run the content factory", () => {
     expect(await call(writer, "task_create", { brief: "x", found_in: 999 })).toHaveProperty("error");
     const detail = await call(writer, "task_get", { task_id: parent.id });
     expect(detail.follow_ups).toMatchObject([{ id: child.id, state: "awaiting_approval" }]);
+  });
+
+  it("refuses task_create past the first station; task_create_at places it as a human action", async () => {
+    const engine = makeEngine(tempProject());
+    running = await startServer(engine, 0);
+    const agent = await connect(running.port);
+    await call(agent, "agent_register", { name: "sam" });
+
+    const refused = await call(agent, "task_create", { brief: "Skip the brief gate", station: "draft" });
+    expect(refused.error).toMatch(/Agents can only create tasks at the first station \("brief"\)/);
+    expect(refused.error).toContain("task_create_at");
+    expect(engine.listTasks()).toEqual([]);
+
+    // The first station by name still works, for older clients.
+    expect(await call(agent, "task_create", { brief: "At the start", station: "brief" })).toMatchObject({ station: "brief" });
+
+    const placed = await call(agent, "task_create_at", { brief: "Already briefed", station: "draft", note: "brief agreed in chat" });
+    expect(placed).toMatchObject({ station: "draft", state: "queued" });
+    const created = engine.trace(placed.id).find((ev) => ev.type === "task_created")!;
+    expect(created.actor).toBe("human(via sam)");
+    expect(created.payload).toMatchObject({ station: "draft", note: "brief agreed in chat" });
+
+    const tool = (await agent.listTools()).tools.find((t) => t.name === "task_create_at")!;
+    expect(tool.description).toMatch(/^HUMAN ACTION\./);
   });
 });
 

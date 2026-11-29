@@ -9,7 +9,7 @@ import { MAX_WAIT_SECONDS, waitForWork } from "./wait.js";
 export const VERSION = "0.4.0";
 
 /** Tools that act for a human. Keep them on "ask every time" in your agent. */
-export const HUMAN_TOOLS = ["task_approve", "task_reject", "task_unblock", "factory_update"] as const;
+export const HUMAN_TOOLS = ["task_approve", "task_reject", "task_unblock", "task_create_at", "factory_update"] as const;
 
 type Result = { content: { type: "text"; text: string }[]; isError?: boolean };
 type ToolExtra = RequestHandlerExtra<ServerRequest, ServerNotification>;
@@ -135,10 +135,10 @@ export function createSessionServer(engine: Engine): SessionServer {
     "task_create",
     {
       description:
-        "Adds a task to the factory. Default station is the first one. A human-only first station (gate: human) waits for task_approve. Found work outside your task? File it here with found_in set to the task you were working on, instead of doing it there.",
+        "Adds a task to the factory at the first station, so it meets the first gate like any other. A human-only first station (gate: human) waits for task_approve. Found work outside your task? File it here with found_in set to the task you were working on, instead of doing it there. To place a task at a later station, a human uses task_create_at.",
       inputSchema: {
         brief: z.string().min(1).describe("What should be produced, for whom, and why"),
-        station: z.string().optional(),
+        station: z.string().optional().describe("Only the first station is accepted; kept for older clients."),
         priority: z.number().int().default(0),
         found_in: z
           .number()
@@ -149,6 +149,21 @@ export function createSessionServer(engine: Engine): SessionServer {
       },
     },
     ({ brief, station, priority, found_in }) => run(() => engine.createTask(actor(), brief, station, priority, found_in)),
+  );
+
+  server.registerTool(
+    "task_create_at",
+    {
+      description:
+        "HUMAN ACTION. Only call this when the human user explicitly asks to place a new task at a given station. Adds a task there, past any earlier gate. Agents use task_create, which always starts at the first station.",
+      inputSchema: {
+        brief: z.string().min(1).describe("What should be produced, for whom, and why"),
+        station: z.string().min(1).describe("The station to place the task at"),
+        note: z.string().optional().describe("Why the human places it there; recorded with the event"),
+        priority: z.number().int().default(0),
+      },
+    },
+    ({ brief, station, note, priority }) => run(() => engine.createTaskAt(brief, station, note, needAgent(), priority)),
   );
 
   server.registerTool(

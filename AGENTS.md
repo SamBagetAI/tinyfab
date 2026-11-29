@@ -8,7 +8,7 @@
   merging, pushing or deploying. Its last state is "done", which means ready for a person.
 - Every state change goes through `src/engine/engine.ts` and writes an event. The UI and the metrics
   read only what the store recorded.
-- Human actions (`task_approve`, `task_reject`, `task_unblock`, `factory_update`) are marked as such
+- Human actions (`task_approve`, `task_reject`, `task_unblock`, `task_create_at`, `factory_update`) are marked as such
   and stay on "ask" in agents. Never add a path that does them automatically.
 - A judge check never runs on work from its own session or from an agent with the same name.
   Holdout files and scorer logs are never returned over MCP.

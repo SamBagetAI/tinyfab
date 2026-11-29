@@ -2,7 +2,7 @@ import { request } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/http.js";
 import type { Engine } from "../src/engine/engine.js";
-import { makeEngine, tempProject } from "./helpers.js";
+import { createAt, makeEngine, tempProject } from "./helpers.js";
 
 let running: RunningServer | undefined;
 afterEach(async () => {
@@ -134,7 +134,7 @@ describe("read-only UI server", () => {
 
   it("shows found work on the child and follow-ups on the parent", async () => {
     const e = makeEngine(tempProject());
-    const parent = e.createTask("agent:sam", "Post about factories", "draft");
+    const parent = createAt(e, "Post about factories", "draft");
     const child = e.createTask("agent:writer-1", "Found while working on task 1: fix the footer", undefined, 0, parent.id);
     running = await startServer(e, 0);
 

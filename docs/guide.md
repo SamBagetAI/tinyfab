@@ -108,8 +108,13 @@ blocks it or sends it to another station. Tag what went wrong with `failure_tag`
 ## Gates and decision cards
 
 A human gate waits for `task_approve` or `task_reject`, which your agent relays when you say so.
-Keep those tools, `task_unblock` and `factory_update` on "ask every time" in your agent, so every
-human action is your click (`tinyfab mcp-config` prints the settings).
+Keep those tools, `task_unblock`, `task_create_at` and `factory_update` on "ask every time" in your
+agent, so every human action is your click (`tinyfab mcp-config` prints the settings).
+
+Agents can only create tasks at the first station, so every new task meets your first gate.
+`task_create` with any other station is refused. To place a task further down the line (for example
+straight at `build` when the plan is already settled), ask your agent to use `task_create_at`: it is
+a human action, recorded with you as the actor and the agent that relayed it.
 
 A station with `decision_card: true` must hand in a short card with its work, or the submit is
 refused:
@@ -137,7 +142,7 @@ Agents start with `agent_register` (a name and the roles it works; Claude Code s
 | `task_claim`, `task_heartbeat`, `task_release`, `task_submit` | doing the work at a station (`task_claim` can wait for work, see below) |
 | `check_claim`, `check_report` | judging someone else's work (`check_claim` can wait too) |
 | `failure_tag` | saying why an attempt failed |
-| `task_approve`, `task_reject`, `task_unblock`, `factory_update` | human actions |
+| `task_approve`, `task_reject`, `task_unblock`, `task_create_at`, `factory_update` | human actions |
 
 A claim returns the brief, the station instructions, the guides, the outputs of earlier stations
 (`upstream`, e.g. the approved plan), your notes (`human_notes`), the feedback from earlier
@@ -147,8 +152,7 @@ attempts and `new_work`, a one-line reminder of how to file work found along the
 
 An agent that finds work outside its task files it instead of doing it or forgetting it:
 `task_create` with `found_in` set to the id of the task it was working on. The new task starts at
-the first station, so it waits for your approval like any other (`found_in` with a later station is
-refused). Its Task page shows "Found while working on #N", the parent lists its follow-ups, and the
+the first station, so it waits for your approval like any other. Its Task page shows "Found while working on #N", the parent lists its follow-ups, and the
 parent's timeline gets a `follow_up_filed` event. Every template's station instructions say so.
 
 ## Standing agents
