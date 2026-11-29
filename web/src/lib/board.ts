@@ -18,6 +18,9 @@ export interface BoardTask {
   agent_name?: string | null;
   updated_at?: string;
   entered_at?: string | null;
+  /** The latest progress note of the current attempt and when it came (working tasks). */
+  progress_note?: string | null;
+  progress_at?: string | null;
 }
 
 export interface Board {
@@ -48,6 +51,9 @@ export interface Row {
   state: string;
   /** The agent holding the task, shown after the state in a lighter ink. */
   who: string | null;
+  /** What the agent last said it is doing, and when; working rows only. */
+  note: string | null;
+  noteAt: string | null;
   /** One word, for the phone row. */
   short: string;
 }
@@ -125,6 +131,16 @@ export function stateWords(task: Pick<BoardTask, "station" | "state" | "agent_na
   }
 }
 
+/** How long ago, short: "12s ago", "4m ago", "2h ago", "3d ago". A time in the future reads "0s ago". */
+export function ago(at: string, now: number = Date.now()): string {
+  const s = Math.max(0, Math.floor((now - Date.parse(at)) / 1000));
+  if (!Number.isFinite(s)) return "";
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
+}
+
 const GROUPS: { key: Marker; label: string }[] = [
   { key: "needs", label: "Needs you" },
   { key: "working", label: "Working" },
@@ -144,7 +160,9 @@ export function listModel(board: Board, doneCount?: number, recentShipped = 5): 
     const marker = markerOf(t.state);
     if (!marker) continue;
     const { title, from } = cleanTitle(t.brief);
-    rows.push({ id: t.id, title, brief: t.brief, from, marker, track: trackFor(t, stations), ...stateWords(t) });
+    const note = t.state === "working" && t.progress_note ? t.progress_note : null;
+    const noteAt = note ? (t.progress_at ?? null) : null;
+    rows.push({ id: t.id, title, brief: t.brief, from, marker, track: trackFor(t, stations), ...stateWords(t), note, noteAt });
   }
   const groups = GROUPS.map((g) => ({ ...g, rows: rows.filter((r) => r.marker === g.key) })).filter((g) => g.rows.length > 0);
   const done = tasks

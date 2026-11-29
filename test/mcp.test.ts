@@ -389,6 +389,23 @@ describe("MCP server: a session that ends frees its work", () => {
     expect(trace.at(-1)).toMatchObject({ type: "session_closed", payload: { reason: "connection lost" } });
   });
 
+  it("a heartbeat note shows on the board and in the trace; a note over 200 chars is refused", async () => {
+    const { human, port } = await setup();
+    const writer = await connect(port);
+    await call(writer, "agent_register", { name: "writer-1", roles: ["writer"] });
+    const t = await call(human, "task_create_at", { brief: "Note to beta users", station: "draft" });
+    await call(writer, "task_claim", { role: "writer" });
+
+    expect((await call(writer, "task_heartbeat", { task_id: t.id, note: "running tests" })).lease_until).toBeTruthy();
+    const board = (await (await fetch(`http://127.0.0.1:${port}/api/board`)).json()) as { tasks: { id: number; progress_note: string | null }[] };
+    expect(board.tasks.find((x) => x.id === t.id)!.progress_note).toBe("running tests");
+    const trace = await call(human, "trace_get", { task_id: t.id });
+    expect(trace.at(-1)).toMatchObject({ type: "task_progress", payload: { note: "running tests" } });
+
+    const tooLong = (await writer.callTool({ name: "task_heartbeat", arguments: { task_id: t.id, note: "x".repeat(201) } })) as { isError?: boolean };
+    expect(tooLong.isError).toBe(true);
+  });
+
   it("a dropped event stream that comes back within the grace keeps the claim", async () => {
     const { human, port } = await setup(400);
     const { client: writer, streams } = await connectDroppable(port);

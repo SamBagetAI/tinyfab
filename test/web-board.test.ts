@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanTitle, doneCountOf, listModel, stateWords, trackFor, type Board, type BoardStation } from "../web/src/lib/board.js";
+import { ago, cleanTitle, doneCountOf, listModel, stateWords, trackFor, type Board, type BoardStation } from "../web/src/lib/board.js";
 
 // The home status list of the React UI (web/src/lib/board.ts), from /api/board.
 
@@ -94,5 +94,34 @@ describe("web list model", () => {
     expect(listModel({ stations: CONTENT, tasks: [] })).toEqual({ groups: [], shipped: { count: 0, recent: [] } });
     expect(doneCountOf({ stations: [{ counts: { done: 2, queued: 1 } }, { counts: { done: 3 } }, {}] })).toBe(5);
     expect(doneCountOf(null)).toBeUndefined();
+  });
+
+  it("puts the latest progress note and its time on working rows only", () => {
+    const at = "2026-01-01T10:00:00.000Z";
+    const board: Board = {
+      stations: DEV,
+      tasks: [
+        { id: 3, brief: "Working one", station: "build", state: "working", agent_name: "builder-1", progress_note: "running tests", progress_at: at },
+        { id: 2, brief: "Queued one", station: "build", state: "queued", progress_note: "stale", progress_at: at },
+        { id: 1, brief: "Needs one", station: "plan", state: "awaiting_approval", progress_note: "stale", progress_at: at },
+        { id: 4, brief: "Quiet one", station: "build", state: "working", agent_name: "builder-2" },
+      ],
+    };
+    const rows = Object.fromEntries(listModel(board).groups.flatMap((g) => g.rows).map((r) => [r.id, r]));
+    expect(rows[3]).toMatchObject({ state: "building", who: "builder-1", note: "running tests", noteAt: at });
+    expect(rows[2]).toMatchObject({ note: null, noteAt: null });
+    expect(rows[1]).toMatchObject({ note: null, noteAt: null });
+    expect(rows[4]).toMatchObject({ note: null, noteAt: null });
+  });
+
+  it("says how long ago, short", () => {
+    const t0 = Date.parse("2026-01-01T10:00:00Z");
+    const at = "2026-01-01T10:00:00Z";
+    expect(ago(at, t0)).toBe("0s ago");
+    expect(ago(at, t0 - 5000)).toBe("0s ago");
+    expect(ago(at, t0 + 59_000)).toBe("59s ago");
+    expect(ago(at, t0 + 60_000)).toBe("1m ago");
+    expect(ago(at, t0 + 2 * 3600_000)).toBe("2h ago");
+    expect(ago(at, t0 + 3 * 86400_000)).toBe("3d ago");
   });
 });

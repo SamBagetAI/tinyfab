@@ -218,8 +218,12 @@ export function createSessionServer(engine: Engine): SessionServer {
 
   server.registerTool(
     "task_heartbeat",
-    { description: "Renews your lease on a task you are working.", inputSchema: { task_id: z.number().int() } },
-    ({ task_id }) => run(() => engine.heartbeat(needAgent(), task_id)),
+    {
+      description:
+        'Renews your lease on a task you are working. Pass a short note (for example "running tests") to show what you are doing now; it is recorded and shown on the board.',
+      inputSchema: { task_id: z.number().int(), note: z.string().max(200).optional() },
+    },
+    ({ task_id, note }) => run(() => engine.heartbeat(needAgent(), task_id, note)),
   );
 
   server.registerTool(

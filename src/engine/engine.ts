@@ -347,10 +347,13 @@ export class Engine {
     };
   }
 
-  heartbeat(agentId: string, taskId: number) {
+  /** Renews the lease. A non-empty note (trimmed, at most 200 chars) is recorded as a progress event. */
+  heartbeat(agentId: string, taskId: number, note?: string) {
     const task = this.ownedWorking(agentId, taskId);
     const lease = this.leaseUntil(this.station(task.station));
     this.db.prepare("UPDATE tasks SET lease_until = ?, updated_at = ? WHERE id = ?").run(lease, this.ts(), taskId);
+    const text = (note ?? "").trim().slice(0, 200);
+    if (text) this.event(taskId, "task_progress", this.actorOf(agentId), { note: text });
     return { lease_until: lease };
   }
 
@@ -820,8 +823,16 @@ export class Engine {
         `SELECT t.*, ag.name AS agent_name,
                 (SELECT MAX(at) FROM events e WHERE e.task_id = t.id AND e.type = 'task_entered_station') AS entered_at,
                 (SELECT COUNT(*) FROM attempts a WHERE a.task_id = t.id AND a.status != 'working') AS attempts_total,
-                (SELECT name FROM checks c JOIN attempts a ON a.id = c.attempt_id WHERE a.task_id = t.id AND c.status IN ('pending', 'claimed') LIMIT 1) AS waiting_check
+                (SELECT name FROM checks c JOIN attempts a ON a.id = c.attempt_id WHERE a.task_id = t.id AND c.status IN ('pending', 'claimed') LIMIT 1) AS waiting_check,
+                p.at AS progress_at,
+                json_extract(p.payload_json, '$.note') AS progress_note
          FROM tasks t LEFT JOIN agents ag ON ag.id = t.claimed_by
+         -- The latest progress note of the current attempt: after the latest claim, so a note never
+         -- carries over to the next attempt.
+         LEFT JOIN events p ON p.id = (
+           SELECT e.id FROM events e WHERE e.task_id = t.id AND e.type = 'task_progress'
+             AND e.id > COALESCE((SELECT MAX(c.id) FROM events c WHERE c.task_id = t.id AND c.type = 'task_claimed'), 0)
+           ORDER BY e.id DESC LIMIT 1)
          WHERE t.state NOT IN ('done', 'cancelled')
             OR t.id IN (SELECT id FROM tasks WHERE state IN ('done', 'cancelled') ORDER BY updated_at DESC LIMIT ?)
          ORDER BY t.priority DESC, t.id DESC`,

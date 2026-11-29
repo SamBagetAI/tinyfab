@@ -222,6 +222,39 @@ describe("engine: content factory end to end", () => {
     expect(() => e.heartbeat(w.id, t.id)).toThrow(EngineError);
   });
 
+  it("records a heartbeat note as progress and shows the latest one of the current attempt on the board", () => {
+    let now = new Date("2026-01-01T10:00:00Z");
+    const e = makeEngine(tempProject(), () => now);
+    const w1 = e.registerAgent("w1", ["writer"]);
+    const w2 = e.registerAgent("w2", ["writer"]);
+    const t = createAt(e, "brief", "draft");
+    const row = () => e.board().tasks.find((x) => (x as { id: number }).id === t.id) as Record<string, unknown>;
+    const progress = () => e.trace(t.id).filter((x) => x.type === "task_progress");
+
+    e.claim(w1.id, "writer");
+    e.heartbeat(w1.id, t.id);
+    e.heartbeat(w1.id, t.id, "   ");
+    expect(progress()).toHaveLength(0);
+    expect(row()).toMatchObject({ progress_note: null, progress_at: null });
+
+    e.heartbeat(w1.id, t.id, "  reading the brief ");
+    now = new Date("2026-01-01T10:01:00Z");
+    e.heartbeat(w1.id, t.id, "running tests");
+    expect(progress().map((x) => x.payload)).toEqual([{ note: "reading the brief" }, { note: "running tests" }]);
+    expect(progress()[0]).toMatchObject({ actor: "agent:w1" });
+    expect(row()).toMatchObject({ progress_note: "running tests", progress_at: "2026-01-01T10:01:00.000Z" });
+
+    e.heartbeat(w1.id, t.id, "y".repeat(250));
+    expect((progress().at(-1)!.payload as { note: string }).note).toHaveLength(200);
+
+    // A new attempt starts without the last agent's note.
+    e.release(w1.id, t.id, "not mine");
+    e.claim(w2.id, "writer");
+    expect(row()).toMatchObject({ progress_note: null, progress_at: null });
+    e.heartbeat(w2.id, t.id, "drafting");
+    expect(row()).toMatchObject({ progress_note: "drafting" });
+  });
+
   it("enforces ownership, roles, outputs and gates", async () => {
     const e = makeEngine(tempProject());
     const w1 = e.registerAgent("w1", ["writer"]);

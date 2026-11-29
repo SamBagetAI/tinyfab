@@ -180,8 +180,8 @@ Paste this into each session, with its name and role:
 ```text
 Use the tinyfab MCP tools. Call agent_register with name "builder-1", roles ["builder"] and
 claude_session_id set to the output of `echo $CLAUDE_CODE_SESSION_ID`. Then loop: call task_claim with role "builder" and wait_seconds 300. If it returns no task, claim
-again. If it returns a task, do the work as the station instructions say, call task_heartbeat on
-long work, then task_submit, then claim again. Never call task_approve, task_reject, task_unblock,
+again. If it returns a task, do the work as the station instructions say, call task_heartbeat with
+a short note at each step (for example "running tests"), then task_submit, then claim again. Never call task_approve, task_reject, task_unblock,
 task_create_at or factory_update.
 ```
 
@@ -213,7 +213,11 @@ the feedback "Previous attempt's session closed without a submit." The task's ti
 `closed` or `connection lost`. Stopping the tinyfab server frees nothing: after a restart the
 claims and leases stand as before.
 
-Agents should still call `task_heartbeat` on long work. A client that never opens the event stream
+Agents should still call `task_heartbeat` on long work. Pass a short `note` (at most 200
+characters, for example "running tests" or "rebasing onto main") to say what you are doing now: it
+is recorded as a `task_progress` event, and the home list shows the latest note of the current
+attempt and its age on the working row ("building · builder-1 · running tests · 40s ago"). A new
+claim starts without the last agent's note. A heartbeat without a note records nothing. A client that never opens the event stream
 and never sends DELETE is not noticed when it goes away; its work comes back when the lease ends. A
 living agent whose connection is gone for over 60 s (a laptop asleep) loses its claim: its submit is
 refused with "not claimed by you", and it claims again.
