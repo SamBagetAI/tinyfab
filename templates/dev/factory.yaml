@@ -1,8 +1,8 @@
-# tinyfab factory: dev (issues to reviewed branches)
+# tinyfab factory: dev (issues to reviewed, tested branches)
 # The line stops at "merge-ready". tinyfab never merges, pushes or deploys.
 version: 1
 name: dev
-description: Turns an issue into a small plan, then a tested, reviewed branch, ready for a human to merge.
+description: Turns an issue into a small plan, then a reviewed branch tested by a separate agent, ready for a human to merge.
 
 guides:
   - path: AGENTS.md
@@ -14,6 +14,8 @@ roles:
     description: Implements one approved plan on its own branch
   reviewer:
     description: Reviews the diff against the plan and the conventions; never reviews its own work
+  tester:
+    description: Uses the change like a user would and reports pass or fail; never tests its own build
 
 stations:
   - id: plan
@@ -38,6 +40,16 @@ stations:
     limits:
       max_output_chars: 60000      # keeps changes small enough to review
     on_fail: { retry: 3, then: plan }
+
+  - id: test
+    role: tester
+    instructions: stations/test.md
+    outputs:
+      - { name: verdict, kind: text }
+      - { name: report, kind: text }
+    checks:
+      - { type: command, name: verdict, run: "node checks/verdict.mjs" }
+    on_fail: { retry: 0, then: build }   # a failed test goes back to the builder with the report
 
   - id: merge-ready
     description: You review and merge the branch. Reject sends it back to build with your note.

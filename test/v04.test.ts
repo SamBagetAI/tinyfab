@@ -113,7 +113,30 @@ describe("dev template", () => {
     expect(c.upstream).toEqual([{ station: "plan", outputs: { plan: "Goal: tinyfab status prints the board." } }]);
     expect(c.human_notes).toMatchObject([{ station: "plan", decision: "approved", note: "plan ok, but keep status read-only" }]);
     expect(c.station.checks.map((x) => x.name)).toEqual(["typecheck", "tests", "review"]);
+    expect(e.describe().stations.map((s) => [s.id, s.role, s.next])).toEqual([
+      ["plan", "planner", "build"],
+      ["build", "builder", "test"],
+      ["test", "tester", "merge-ready"],
+      ["merge-ready", null, "done"],
+    ]);
+    expect(e.describe().stations[2]!.on_fail).toEqual({ retry: 0, then: "build" });
     expect(reviewer.roles).toEqual(["reviewer"]);
+  });
+
+  it("the tester's verdict check passes on pass and hands the report to the builder on fail", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tinyfab-verdict-"));
+    const run = (verdict: string) => {
+      writeFileSync(join(dir, "verdict.md"), verdict);
+      writeFileSync(join(dir, "report.md"), "ran tinyfab status; expected 2 queued, saw 0");
+      return spawnSync("node", [join(TEMPLATES, "dev/checks/verdict.mjs")], {
+        env: { ...process.env, TINYFAB_OUTPUT_VERDICT: join(dir, "verdict.md"), TINYFAB_OUTPUT_REPORT: join(dir, "report.md") },
+        encoding: "utf8",
+      });
+    };
+    expect(run("Pass\n").status).toBe(0);
+    const failed = run("fail");
+    expect(failed.status).toBe(1);
+    expect(failed.stdout).toContain("expected 2 queued, saw 0");
   });
 
   it("in-branch.sh runs the command in a clean checkout of the submitted branch", () => {
