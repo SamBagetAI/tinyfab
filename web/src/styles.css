@@ -132,7 +132,7 @@ a { color: inherit; }
 /* ---------- phone ---------- */
 @media (max-width: 720px) {
   .bar { gap: 8px; padding: 0 16px; }
-  .brand { gap: 4px; font-size: 17px; }
+  .brand { gap: 4px; font-size: 17px; min-height: 44px; }
   .brand svg { width: 28px; height: 24px; }
   .nav a { min-height: 44px; padding: 0 4px; font-size: 13px; }
   .nav a:active { background: var(--faint); }

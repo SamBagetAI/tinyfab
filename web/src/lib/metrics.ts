@@ -72,8 +72,10 @@ export function metricsModel(m: Metrics, opts: { now?: number; showRetired?: boo
         ? { value: usd(m.cost.reported_usd), label: "reported cost" }
         : { value: "–", label: "cost not measured" };
 
-  const live = m.agents.filter((a) => now - Date.parse(a.last_seen) < RETIRED_AFTER_MS);
-  const shown = opts.showRetired ? m.agents : live;
+  // A session with no role only relays a person's approvals: it is not an agent at work.
+  const workers = m.agents.filter((a) => a.roles.length > 0);
+  const live = workers.filter((a) => now - Date.parse(a.last_seen) < RETIRED_AFTER_MS);
+  const shown = opts.showRetired ? workers : live;
 
   return {
     numbers: [
@@ -87,9 +89,9 @@ export function metricsModel(m: Metrics, opts: { now?: number; showRetired?: boo
     agents: table(
       ["Agent", "Roles", "Shipped", "In a row", "Cost", "Seen"],
       2,
-      shown.map((a) => [a.name, a.roles.join(", ") || "human", String(a.shipped ?? 0), String(a.first_try_streak ?? 0), usd(a.measured_usd ?? a.reported_usd), ago(a.last_seen, now)]),
+      shown.map((a) => [a.name, a.roles.join(", "), String(a.shipped ?? 0), String(a.first_try_streak ?? 0), usd(a.measured_usd ?? a.reported_usd), ago(a.last_seen, now)]),
     ),
-    retired: m.agents.length - live.length,
+    retired: workers.length - live.length,
     byRole: table(
       ["Role", "Attempts", "Judge checks", "Measured", "Reported"],
       1,

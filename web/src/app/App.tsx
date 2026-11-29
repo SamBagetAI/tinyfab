@@ -66,7 +66,7 @@ export function App() {
             <span>{live}</span>
           </span>
         </header>
-        <main aria-live="polite">
+        <main>
           {route.page === "metrics" ? (
             <MetricsPage metrics={metrics} />
           ) : route.page === "factory" ? (

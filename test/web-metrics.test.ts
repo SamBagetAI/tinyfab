@@ -22,7 +22,7 @@ function metrics(over: Partial<Metrics> = {}, cost: Partial<Metrics["cost"]> = {
       { id: "merge-ready", role: null, first_try_pass_rate: null },
     ],
     cost: { measured_usd: 3.41, reported_usd: 1.2, by_role: [], retries: { by_station: [] }, ...cost },
-    agents: [agent("builder-a", "2026-11-29T11:00:00.000Z"), agent("builder-old", "2026-11-20T11:00:00.000Z")],
+    agents: [agent("builder-a", "2026-11-29T11:00:00.000Z"), agent("builder-old", "2026-11-20T11:00:00.000Z"), agent("sam", "2026-11-29T11:30:00.000Z", { roles: [] })],
     ...over,
   };
 }
@@ -49,7 +49,7 @@ describe("web metrics model", () => {
     ]);
   });
 
-  it("shows active agents only until retired ones are asked for", () => {
+  it("shows active agents only until retired ones are asked for, and never a role-less relay", () => {
     const m = metricsModel(metrics(), { now: NOW });
     expect(m.agents?.rows.map((r) => r[0])).toEqual(["builder-a"]);
     expect(m.retired).toBe(1);
