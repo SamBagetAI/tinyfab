@@ -282,6 +282,8 @@ async function renderFactory() {
   view.innerHTML = `
     <h1>${esc(f.name)}</h1>
     ${f.description ? `<p class="muted">${esc(f.description)}</p>` : ""}
+    <section class="floor" id="floor" aria-label="Factory floor"></section>
+    <p class="note">Each box is a task: click it to open it. An ant works while an agent holds a claim at its station and naps otherwise. Done tasks ride the truck.</p>
     <h2>Stations</h2>
     <div class="flow">${stations}<div class="arrow" aria-hidden="true">→</div><div class="station"><h3>done</h3><div class="small muted">Ready. tinyfab stops here; a human takes it on.</div></div></div>
     <h2>Roles</h2>
@@ -289,6 +291,15 @@ async function renderFactory() {
     <h2>Versions of factory.yaml</h2>
     <div class="table-wrap"><table><thead><tr><th>Loaded</th><th>Hash</th><th>Reason</th></tr></thead><tbody>${versions || '<tr><td colspan="3" class="muted">No versions recorded</td></tr>'}</tbody></table></div>
     <p class="note">tinyfab ${esc(f.version)}</p>`;
+  await renderFloor(f);
+}
+
+/** The live factory floor at the top of the Factory page (ui/floor.js). Only this part re-renders on events. */
+async function renderFloor(factory) {
+  const [floor, board, f] = await Promise.all([import("/floor.js"), api("/api/board"), factory || api("/api/factory")]);
+  const el = document.getElementById("floor");
+  if (!el || current !== "factory") return;
+  el.innerHTML = floor.floorSvg(floor.floorModel(board, f));
 }
 
 async function renderMetrics() {
@@ -377,7 +388,8 @@ let timer = null;
 function refreshSoon() {
   clearTimeout(timer);
   timer = setTimeout(() => {
-    if (current !== "factory") render();
+    if (current === "factory") renderFloor().catch(() => {});
+    else render();
   }, 250);
 }
 

@@ -80,6 +80,11 @@ describe("read-only UI server", () => {
     expect(html).toContain('<script src="/app.js">');
     expect((await get("/app.js")).headers.get("content-type")).toContain("javascript");
     expect((await get("/app.css")).status).toBe(200);
+    const floor = await get("/floor.js");
+    expect(floor.headers.get("content-type")).toContain("javascript");
+    expect(await floor.text()).toContain("export function floorSvg");
+    expect(await get("/app.js").then((r) => r.text())).toContain('import("/floor.js")');
+    expect((await fetch(`http://127.0.0.1:${running.port}/floor.js`, { method: "POST" })).status).toBe(405);
     expect((await fetch(`http://127.0.0.1:${running.port}/api/board`, { method: "POST" })).status).toBe(405);
 
     // A request whose Host is not this machine is refused (DNS rebinding).

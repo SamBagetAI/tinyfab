@@ -20,6 +20,7 @@ const STATIC: Record<string, [file: string, type: string]> = {
   "/": ["index.html", "text/html; charset=utf-8"],
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
   "/app.css": ["app.css", "text/css; charset=utf-8"],
+  "/floor.js": ["floor.js", "text/javascript; charset=utf-8"],
   "/ant.svg": ["ant.svg", "image/svg+xml"],
   "/ant-mark.svg": ["ant-mark.svg", "image/svg+xml"],
 };
