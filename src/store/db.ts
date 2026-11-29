@@ -170,6 +170,10 @@ function migrate(db: Db) {
   if (!cols.has("role")) db.exec("ALTER TABLE checks ADD COLUMN role TEXT");
   if (!cols.has("lease_until")) db.exec("ALTER TABLE checks ADD COLUMN lease_until TEXT");
   if (!cols.has("private_output")) db.exec("ALTER TABLE checks ADD COLUMN private_output TEXT");
+  if (!cols.has("claimed_at")) db.exec("ALTER TABLE checks ADD COLUMN claimed_at TEXT");
+  if (!cols.has("measured_usd")) db.exec("ALTER TABLE checks ADD COLUMN measured_usd REAL");
+  if (!cols.has("measured_tokens_json")) db.exec("ALTER TABLE checks ADD COLUMN measured_tokens_json TEXT");
+  if (!cols.has("measured_note")) db.exec("ALTER TABLE checks ADD COLUMN measured_note TEXT");
   const taskCols = new Set((db.prepare("PRAGMA table_info(tasks)").all() as { name: string }[]).map((c) => c.name));
   if (!taskCols.has("found_in")) db.exec("ALTER TABLE tasks ADD COLUMN found_in INTEGER REFERENCES tasks(id)");
   const agentCols = new Set((db.prepare("PRAGMA table_info(agents)").all() as { name: string }[]).map((c) => c.name));

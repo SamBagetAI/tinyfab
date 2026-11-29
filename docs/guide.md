@@ -229,15 +229,30 @@ Agents often cannot see their own token use, so tinyfab can measure it for Claud
   `~/.claude/projects/<folder>/<session id>.jsonl` and its subagent transcripts (or under
   `$CLAUDE_CONFIG_DIR` when set). Only the assistant records between the claim and the submit
   count, and each API message counts once (Claude Code writes one message as several records).
+- **Judge checks.** A reviewer that passed its session id is measured the same way at
+  `check_report`, for the window from its `check_claim` to the report. If the check's lease lapsed
+  and it was claimed again, the window starts at the new claim. The cost is recorded on the check
+  ("$0.12 measured" next to its score) and counted in the totals. Judges never report a cost.
 - **Price.** Tokens are priced per model from a table kept by hand in `src/engine/pricing.ts`
   (input, output, cache read, 5 minute and 1 hour cache writes). A model missing from the table keeps
   its tokens and gets no dollar figure, with a note on the attempt.
 - **Where it shows.** The attempt line says "$0.42 measured" or "$0.40 reported" (both when both
-  exist). Metrics show measured and reported cost side by side, per station and per agent. A station
-  `budget_usd` uses measured cost when there is one, else reported cost.
-- **Not counted.** Work before the claim or after the submit, idle waiting, and judge checks (task
-  19). If one session holds several claims at once, the windows overlap and the same tokens can count
-  twice; the attempt carries a note when that happens.
+  exist). Metrics show measured and reported cost side by side, per station and per agent, and a
+  **Cost** section answers where the money goes:
+  - **By role**: attempts under their station's role, judge checks under the judge's role.
+  - **Most expensive tasks**: the 20 tasks with the highest measured cost (then reported), each
+    linking to its page.
+  - **Retries by station**: what attempts after the first at a station cost, and their share of that
+    station's attempt cost. A tile gives the overall share ("Retries cost 33% of the measured attempt
+    cost"), measured when anything was measured, else reported.
+  - **Judge checks**: measured cost per check, and how many graded checks were not measured.
+
+  Every figure keeps measured and reported apart, and counts what has neither. A station
+  `budget_usd` uses measured cost when there is one, else reported cost (judge checks are not part
+  of the budget).
+- **Not counted.** Work before the claim or after the submit (or the report), and idle waiting. If
+  one session holds several claims at once, the windows overlap and the same tokens can count twice;
+  the attempt or check carries a note when that happens.
 - **Privacy.** tinyfab reads only the transcript of the session that passed its id, read-only, and
   stores numbers only: tokens per model, dollars, and a short note. The session id and the file path
   are never returned over MCP or the JSON API, and nothing is sent anywhere. Other clients keep
@@ -250,7 +265,8 @@ what is blocked, each waiting task's recommendation. **Task**: the decision card
 attempt, output, check grade and the timeline. **Factory**: a live factory floor, then the stations,
 checks, roles and versions.
 **Metrics**: time per station, first-try pass rate, check pass rates, failures by root cause, human
-touchpoints, and cost, measured and reported kept apart (see [Cost](#cost)).
+touchpoints, and cost by station, agent, role, task, retries and judge checks, measured and reported
+kept apart (see [Cost](#cost)).
 
 The tinyfab ant is the logo and the tab icon. An empty board shows the ant and a line on how to
 start, and the live dot becomes a small bobbing ant while a task is being worked or checked (it

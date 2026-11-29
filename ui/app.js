@@ -180,6 +180,7 @@ async function renderTask(id) {
         .map(
           (c) => `<li><div class="row"><b>${esc(c.name)}</b><span class="muted small">${esc(c.type)}</span>${checkBadge(c.status)}
             ${c.score != null ? `<span class="small">score ${c.score}</span>` : ""}
+            ${c.measured_usd != null ? `<span class="muted small">${esc(usd(c.measured_usd))} measured</span>` : c.measured_note ? `<span class="muted small">cost not measured (${esc(c.measured_note)})</span>` : ""}
             ${c.run_by_name ? `<span class="muted small">by ${esc(c.run_by_name)}</span>` : ""}</div>
             ${c.output ? `<pre>${esc(c.output)}</pre>` : ""}
             ${c.private_output ? `<details><summary class="small muted">Hidden scorer log (only shown here, never to agents)</summary><pre>${esc(c.private_output)}</pre></details>` : ""}</li>`,
@@ -327,6 +328,30 @@ async function renderMetrics() {
       <td class="num">${a.graded}</td><td class="num">${dash(a.measured_usd)}</td><td class="num">${dash(a.reported_usd)}</td><td>${ago(a.last_seen)} ago</td></tr>`)
     .join("");
 
+  const c = m.cost;
+  const roleRows = c.by_role
+    .map((r) => `<tr><td><b>${esc(r.role || "no role")}</b></td><td class="num">${r.attempts}</td><td class="num">${r.judge_checks}</td>
+      <td class="num">${dash(r.measured_usd)}</td><td class="num">${dash(r.reported_usd)}</td><td class="num">${r.without_cost}</td></tr>`)
+    .join("");
+  const taskRows = c.by_task
+    .map((t) => `<tr><td><a href="#/task/${t.id}">#${t.id}</a> <span class="small">${esc(t.brief)}</span></td><td class="num">${t.attempts}</td>
+      <td class="num">${dash(t.measured_usd)}</td><td class="num">${dash(t.reported_usd)}</td></tr>`)
+    .join("");
+  const share = (x) => (x == null ? "" : ` <span class="muted small">${pct(x)}</span>`);
+  const retryRows = c.retries.by_station
+    .map((r) => `<tr><td><b>${esc(r.station)}</b></td><td class="num">${r.retry_attempts}</td>
+      <td class="num">${dash(r.measured_usd)}${share(r.measured_share)}</td><td class="num">${dash(r.reported_usd)}${share(r.reported_share)}</td></tr>`)
+    .join("");
+  const judgeRows = c.judges.by_check
+    .map((j) => `<tr><td>${esc(j.station)}</td><td><b>${esc(j.name)}</b></td><td>${esc(j.role || "–")}</td><td class="num">${j.checks}</td>
+      <td class="num">${dash(j.measured_usd)}</td><td class="num">${j.without_cost}</td></tr>`)
+    .join("");
+  // Measured share when anything was measured, else reported share; the tile says which.
+  const retryKind = c.retries.measured_share != null ? "measured" : c.retries.reported_share != null ? "reported" : null;
+  const retryTile = retryKind
+    ? tile("Retries cost", pct(c.retries[`${retryKind}_share`]), `of the ${retryKind} attempt cost`)
+    : tile("Retries cost", "–", "no cost recorded yet");
+
   view.innerHTML = `
     <h1>Metrics</h1>
     <div class="tiles" style="margin-top:14px">
@@ -337,6 +362,7 @@ async function renderMetrics() {
       ${tile("Human touchpoints", m.human.touchpoints_per_done_task ?? "–", "decisions per done task")}
       ${tile("Measured cost", dash(m.cost.measured_usd), `${m.cost.measured_attempts} of ${m.cost.attempts} attempts measured`)}
       ${tile("Reported cost", dash(m.cost.reported_usd), `${m.cost.attempts_without_cost} of ${m.cost.attempts} attempts have no cost`)}
+      ${retryTile}
     </div>
 
     <h2>Stations</h2>
@@ -355,6 +381,21 @@ async function renderMetrics() {
     <div class="table-wrap"><table><thead><tr><th>Decision</th><th class="num">Count</th></tr></thead><tbody>
       <tr><td>approved</td><td class="num">${m.human.approvals.approved || 0}</td></tr>
       <tr><td>rejected</td><td class="num">${m.human.approvals.rejected || 0}</td></tr></tbody></table></div>
+
+    <h2>Cost</h2>
+    <h3>By role</h3>
+    <div class="table-wrap"><table><thead><tr><th>Role</th><th class="num">Attempts</th><th class="num">Judge checks</th><th class="num">Measured</th><th class="num">Reported</th><th class="num">No cost</th></tr></thead>
+    <tbody>${roleRows || '<tr><td colspan="6" class="muted">No cost recorded yet</td></tr>'}</tbody></table></div>
+    <h3>Most expensive tasks</h3>
+    <div class="table-wrap"><table><thead><tr><th>Task</th><th class="num">Attempts</th><th class="num">Measured</th><th class="num">Reported</th></tr></thead>
+    <tbody>${taskRows || '<tr><td colspan="4" class="muted">No cost recorded yet</td></tr>'}</tbody></table></div>
+    <h3>Retries by station</h3>
+    <div class="table-wrap"><table><thead><tr><th>Station</th><th class="num">Retries</th><th class="num">Measured (share)</th><th class="num">Reported (share)</th></tr></thead>
+    <tbody>${retryRows || '<tr><td colspan="4" class="muted">No attempts yet</td></tr>'}</tbody></table></div>
+    <h3>Judge checks</h3>
+    <div class="table-wrap"><table><thead><tr><th>Station</th><th>Check</th><th>Role</th><th class="num">Graded</th><th class="num">Measured</th><th class="num">Not measured</th></tr></thead>
+    <tbody>${judgeRows || '<tr><td colspan="6" class="muted">No judge checks graded yet</td></tr>'}</tbody></table></div>
+    <p class="note">A retry is an attempt after the first at a station; its share is of that station's attempt cost. Judge checks are measured from the reviewer's own Claude Code transcript, from check_claim to check_report, and never report a cost.</p>
 
     <h2>Agents</h2>
     <div class="table-wrap"><table><thead><tr><th>Agent</th><th>Roles</th><th class="num">Attempts</th><th class="num">Checks graded</th><th class="num">Measured</th><th class="num">Reported</th><th>Last seen</th></tr></thead>

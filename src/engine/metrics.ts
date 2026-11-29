@@ -93,7 +93,8 @@ export function computeMetrics(db: Db, factory: Factory, now = new Date()) {
             (SELECT COUNT(*) FROM attempts a JOIN agents x ON x.id = a.agent_id WHERE x.name = ag.name AND a.status != 'working') AS attempts,
             (SELECT COUNT(*) FROM checks c JOIN agents x ON x.id = c.run_by WHERE x.name = ag.name AND c.status IN ('passed', 'failed')) AS graded,
             (SELECT SUM(a.cost_usd) FROM attempts a JOIN agents x ON x.id = a.agent_id WHERE x.name = ag.name) AS cost,
-            (SELECT SUM(a.measured_usd) FROM attempts a JOIN agents x ON x.id = a.agent_id WHERE x.name = ag.name) AS measured
+            (SELECT SUM(m) FROM (SELECT a.measured_usd AS m FROM attempts a JOIN agents x ON x.id = a.agent_id WHERE x.name = ag.name
+                                 UNION ALL SELECT c.measured_usd FROM checks c JOIN agents x ON x.id = c.run_by WHERE x.name = ag.name)) AS measured
      FROM agents ag GROUP BY ag.name ORDER BY last_seen DESC`,
   ).map((a) => ({
     name: a.name,
@@ -114,6 +115,9 @@ export function computeMetrics(db: Db, factory: Factory, now = new Date()) {
     )
     .get() as { total: number | null; measured: number | null; unreported: number | null; measured_n: number | null; neither: number | null; n: number };
 
+  const breakdown = costBreakdown(db, factory);
+  const totalMeasured = sum(cost.measured, breakdown.judges.measured_usd);
+
   return {
     tasks: { total: tasksTotal, by_state: byState, done },
     throughput: days,
@@ -122,15 +126,139 @@ export function computeMetrics(db: Db, factory: Factory, now = new Date()) {
     failures: { failed_attempts: failedAttempts, tagged: Object.fromEntries(tagged.map((t) => [t.cause, t.n])), untagged: failedAttempts - taggedAttempts },
     human: { approvals, touchpoints_per_done_task: done ? round(approvalsTotal / done, 1) : null },
     cost: {
-      measured_usd: cost.measured == null ? null : round(cost.measured, 4),
-      reported_usd: cost.total == null ? null : round(cost.total, 4),
+      // Attempts plus judge checks; judges never report cost, so reported is attempts only.
+      measured_usd: money(totalMeasured),
+      reported_usd: money(cost.total),
       attempts: cost.n,
       measured_attempts: cost.measured_n ?? 0,
       unreported_attempts: cost.unreported ?? 0,
       attempts_without_cost: cost.neither ?? 0,
+      ...breakdown,
     },
     agents,
   };
+}
+
+type CostRow = { measured: number | null; reported: number | null; without: number | null; n: number };
+
+/**
+ * Where the cost goes: per role, per task, on retries (attempts after the first at a station) and on
+ * judge checks. Measured and reported are summed apart and never mixed into one figure.
+ * `without_cost` counts submitted attempts (or graded checks) with neither kind.
+ */
+function costBreakdown(db: Db, factory: Factory) {
+  const all = <T>(sql: string, ...args: (string | number)[]) => db.prepare(sql).all(...args) as T[];
+  const roleOf = new Map(factory.stations.map((s) => [s.id, s.role ?? null]));
+  const SUBMITTED = "status IN ('submitted', 'passed', 'failed')";
+  const GRADED = "c.type = 'judge' AND c.status IN ('passed', 'failed')";
+
+  const perStation = all<CostRow & { station: string; retry_measured: number | null; retry_reported: number | null; retries: number }>(
+    `SELECT station, SUM(measured_usd) AS measured, SUM(cost_usd) AS reported, COUNT(*) AS n,
+            SUM(cost_usd IS NULL AND measured_usd IS NULL) AS without,
+            SUM(CASE WHEN n > 1 THEN measured_usd END) AS retry_measured, SUM(CASE WHEN n > 1 THEN cost_usd END) AS retry_reported,
+            SUM(n > 1) AS retries
+     FROM attempts WHERE ${SUBMITTED} GROUP BY station`,
+  );
+  const judgeRows = all<CostRow & { station: string; name: string; role: string | null }>(
+    `SELECT a.station, c.name, c.role, SUM(c.measured_usd) AS measured, COUNT(*) AS n, SUM(c.measured_usd IS NULL) AS without
+     FROM checks c JOIN attempts a ON a.id = c.attempt_id WHERE ${GRADED} GROUP BY a.station, c.name, c.role ORDER BY a.station, MIN(c.idx)`,
+  );
+
+  type RoleAcc = { role: string | null; measured: number | null; reported: number | null; attempts: number; judge_checks: number; without: number };
+  const roles = new Map<string, RoleAcc>();
+  const roleAcc = (role: string | null) => {
+    const key = role ?? "";
+    let r = roles.get(key);
+    if (!r) roles.set(key, (r = { role, measured: null, reported: null, attempts: 0, judge_checks: 0, without: 0 }));
+    return r;
+  };
+  for (const s of perStation) {
+    const r = roleAcc(roleOf.get(s.station) ?? null);
+    r.measured = sum(r.measured, s.measured);
+    r.reported = sum(r.reported, s.reported);
+    r.attempts += s.n;
+    r.without += s.without ?? 0;
+  }
+  for (const j of judgeRows) {
+    const r = roleAcc(j.role);
+    r.measured = sum(r.measured, j.measured);
+    r.judge_checks += j.n;
+    r.without += j.without ?? 0;
+  }
+
+  const byTask = all<{ id: number; brief: string; measured: number | null; reported: number | null; attempts: number }>(
+    `SELECT t.id, t.brief,
+            (SELECT SUM(m) FROM (SELECT a.measured_usd AS m FROM attempts a WHERE a.task_id = t.id
+                                 UNION ALL SELECT c.measured_usd FROM checks c JOIN attempts a ON a.id = c.attempt_id WHERE a.task_id = t.id)) AS measured,
+            (SELECT SUM(a.cost_usd) FROM attempts a WHERE a.task_id = t.id) AS reported,
+            (SELECT COUNT(*) FROM attempts a WHERE a.task_id = t.id AND a.${SUBMITTED}) AS attempts
+     FROM tasks t`,
+  )
+    .filter((t) => t.measured != null || t.reported != null)
+    .sort((a, b) => (b.measured ?? 0) - (a.measured ?? 0) || (b.reported ?? 0) - (a.reported ?? 0) || a.id - b.id)
+    .slice(0, 20)
+    .map((t) => ({ id: t.id, brief: t.brief.length > 80 ? t.brief.slice(0, 79) + "…" : t.brief, measured_usd: money(t.measured), reported_usd: money(t.reported), attempts: t.attempts }));
+
+  let allMeasured: number | null = null;
+  let allReported: number | null = null;
+  let retryMeasured: number | null = null;
+  let retryReported: number | null = null;
+  const retries = factory.stations
+    .filter((st) => perStation.some((s) => s.station === st.id))
+    .map((st) => {
+      const s = perStation.find((x) => x.station === st.id)!;
+      allMeasured = sum(allMeasured, s.measured);
+      allReported = sum(allReported, s.reported);
+      retryMeasured = sum(retryMeasured, s.retry_measured);
+      retryReported = sum(retryReported, s.retry_reported);
+      return {
+        station: st.id,
+        retry_attempts: s.retries,
+        measured_usd: money(s.retry_measured),
+        reported_usd: money(s.retry_reported),
+        measured_share: share(s.retry_measured, s.measured),
+        reported_share: share(s.retry_reported, s.reported),
+      };
+    });
+
+  const judgeMeasured = judgeRows.reduce<number | null>((acc, j) => sum(acc, j.measured), null);
+  return {
+    by_role: [...roles.values()].map((r) => ({
+      role: r.role,
+      measured_usd: money(r.measured),
+      reported_usd: money(r.reported),
+      attempts: r.attempts,
+      judge_checks: r.judge_checks,
+      without_cost: r.without,
+    })),
+    by_task: byTask,
+    retries: {
+      measured_usd: money(retryMeasured),
+      reported_usd: money(retryReported),
+      // Share of attempt cost (judge checks are not retries and are left out of both sides).
+      measured_share: share(retryMeasured, allMeasured),
+      reported_share: share(retryReported, allReported),
+      by_station: retries,
+    },
+    judges: {
+      measured_usd: money(judgeMeasured),
+      checks: judgeRows.reduce((acc, j) => acc + j.n, 0),
+      measured_checks: judgeRows.reduce((acc, j) => acc + j.n - (j.without ?? 0), 0),
+      by_check: judgeRows.map((j) => ({ station: j.station, name: j.name, role: j.role, measured_usd: money(j.measured), checks: j.n, without_cost: j.without ?? 0 })),
+    },
+  };
+}
+
+/** Adds two sums where null means "none recorded" (so null + null stays null). */
+function sum(a: number | null, b: number | null): number | null {
+  return a == null ? b : b == null ? a : a + b;
+}
+function money(x: number | null): number | null {
+  return x == null ? null : round(x, 4);
+}
+function share(part: number | null, whole: number | null): number | null {
+  if (whole == null || whole <= 0) return null;
+  return round((part ?? 0) / whole, 2);
 }
 
 function firstTryRate(db: Db, station: string): number | null {

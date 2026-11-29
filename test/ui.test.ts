@@ -63,7 +63,15 @@ describe("read-only UI server", () => {
     ]);
     expect(m.failures).toEqual({ failed_attempts: 2, tagged: { agent: 1 }, untagged: 1 });
     expect(m.human).toEqual({ approvals: { approved: 2 }, touchpoints_per_done_task: 2 });
-    expect(m.cost).toEqual({ measured_usd: null, reported_usd: 0.03, attempts: 3, measured_attempts: 0, unreported_attempts: 1, attempts_without_cost: 1 });
+    expect(m.cost).toMatchObject({ measured_usd: null, reported_usd: 0.03, attempts: 3, measured_attempts: 0, unreported_attempts: 1, attempts_without_cost: 1 });
+    // The cost breakdown: numbers, roles, station and check names only.
+    expect(m.cost.by_role).toEqual([
+      { role: "writer", measured_usd: null, reported_usd: 0.03, attempts: 3, judge_checks: 0, without_cost: 1 },
+      { role: "reviewer", measured_usd: null, reported_usd: null, attempts: 0, judge_checks: 3, without_cost: 3 },
+    ]);
+    expect(m.cost.by_task).toEqual([{ id, brief: "Post about factories", measured_usd: null, reported_usd: 0.03, attempts: 3 }]);
+    expect(m.cost.retries).toMatchObject({ measured_usd: null, reported_usd: 0.01, measured_share: null, reported_share: 0.33 });
+    expect(m.cost.judges).toMatchObject({ measured_usd: null, checks: 3, measured_checks: 0 });
     expect(draft).toMatchObject({ reported_usd: 0.03, measured_usd: null });
     expect(m.agents.find((a: { name: string }) => a.name === "reviewer-1")).toMatchObject({ graded: 3, attempts: 0 });
 
