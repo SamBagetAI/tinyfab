@@ -93,11 +93,18 @@ export function createSessionServer(engine: Engine): SessionServer {
     {
       description:
         "Start here. Registers this session as an agent with a name and the roles it will work (see factory_describe for roles). Human actions (approve, reject, unblock) only need a name.",
-      inputSchema: { name: z.string().min(1), roles: z.array(z.string()).default([]) },
+      inputSchema: {
+        name: z.string().min(1),
+        roles: z.array(z.string()).default([]),
+        claude_session_id: z
+          .string()
+          .optional()
+          .describe("Claude Code only: your own session id from $CLAUDE_CODE_SESSION_ID, so tinyfab can measure your token cost from your own transcript"),
+      },
     },
-    ({ name, roles }) =>
+    ({ name, roles, claude_session_id }) =>
       run(() => {
-        const a = engine.registerAgent(name, roles);
+        const a = engine.registerAgent(name, roles, claude_session_id);
         agentId = a.id;
         agentName = a.name;
         registered.push(a.id);

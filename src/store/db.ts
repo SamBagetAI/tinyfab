@@ -172,4 +172,10 @@ function migrate(db: Db) {
   if (!cols.has("private_output")) db.exec("ALTER TABLE checks ADD COLUMN private_output TEXT");
   const taskCols = new Set((db.prepare("PRAGMA table_info(tasks)").all() as { name: string }[]).map((c) => c.name));
   if (!taskCols.has("found_in")) db.exec("ALTER TABLE tasks ADD COLUMN found_in INTEGER REFERENCES tasks(id)");
+  const agentCols = new Set((db.prepare("PRAGMA table_info(agents)").all() as { name: string }[]).map((c) => c.name));
+  if (!agentCols.has("client_session")) db.exec("ALTER TABLE agents ADD COLUMN client_session TEXT");
+  const attemptCols = new Set((db.prepare("PRAGMA table_info(attempts)").all() as { name: string }[]).map((c) => c.name));
+  if (!attemptCols.has("measured_usd")) db.exec("ALTER TABLE attempts ADD COLUMN measured_usd REAL");
+  if (!attemptCols.has("measured_tokens_json")) db.exec("ALTER TABLE attempts ADD COLUMN measured_tokens_json TEXT");
+  if (!attemptCols.has("measured_note")) db.exec("ALTER TABLE attempts ADD COLUMN measured_note TEXT");
 }

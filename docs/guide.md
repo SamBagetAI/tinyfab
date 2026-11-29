@@ -127,7 +127,8 @@ leave when approving reach the next agents as `human_notes`, and they win over t
 
 ## MCP tools
 
-Agents start with `agent_register` (a name and the roles it works). Human actions are marked.
+Agents start with `agent_register` (a name and the roles it works; Claude Code sessions also pass
+`claude_session_id`, see [Cost](#cost)). Human actions are marked.
 
 | Tool | For |
 |---|---|
@@ -170,8 +171,8 @@ So you can keep one session open per role, each looping on its own:
 Paste this into each session, with its name and role:
 
 ```text
-Use the tinyfab MCP tools. Call agent_register with name "builder-1" and roles ["builder"].
-Then loop: call task_claim with role "builder" and wait_seconds 300. If it returns no task, claim
+Use the tinyfab MCP tools. Call agent_register with name "builder-1", roles ["builder"] and
+claude_session_id set to the output of `echo $CLAUDE_CODE_SESSION_ID`. Then loop: call task_claim with role "builder" and wait_seconds 300. If it returns no task, claim
 again. If it returns a task, do the work as the station instructions say, call task_heartbeat on
 long work, then task_submit, then claim again. Never call task_approve, task_reject, task_unblock
 or factory_update.
@@ -210,13 +211,38 @@ and never sends DELETE is not noticed when it goes away; its work comes back whe
 living agent whose connection is gone for over 60 s (a laptop asleep) loses its claim: its submit is
 refused with "not claimed by you", and it claims again.
 
+## Cost
+
+Agents often cannot see their own token use, so tinyfab can measure it for Claude Code sessions.
+
+- **Opt in.** A Claude Code session passes its own session id to `agent_register` as
+  `claude_session_id` (Claude Code sets it in the shell as `$CLAUDE_CODE_SESSION_ID`). Anything that
+  is not a UUID is refused.
+- **What is read.** At `task_submit`, tinyfab reads that one session's transcript,
+  `~/.claude/projects/<folder>/<session id>.jsonl` and its subagent transcripts (or under
+  `$CLAUDE_CONFIG_DIR` when set). Only the assistant records between the claim and the submit
+  count, and each API message counts once (Claude Code writes one message as several records).
+- **Price.** Tokens are priced per model from a table kept by hand in `src/engine/pricing.ts`
+  (input, output, cache read, 5 minute and 1 hour cache writes). A model missing from the table keeps
+  its tokens and gets no dollar figure, with a note on the attempt.
+- **Where it shows.** The attempt line says "$0.42 measured" or "$0.40 reported" (both when both
+  exist). Metrics show measured and reported cost side by side, per station and per agent. A station
+  `budget_usd` uses measured cost when there is one, else reported cost.
+- **Not counted.** Work before the claim or after the submit, idle waiting, and judge checks (task
+  19). If one session holds several claims at once, the windows overlap and the same tokens can count
+  twice; the attempt carries a note when that happens.
+- **Privacy.** tinyfab reads only the transcript of the session that passed its id, read-only, and
+  stores numbers only: tokens per model, dollars, and a short note. The session id and the file path
+  are never returned over MCP or the JSON API, and nothing is sent anywhere. Other clients keep
+  reporting their cost in `task_submit`.
+
 ## The UI
 
 `http://127.0.0.1:4317/`, read-only and live. **Board**: a column per station, what needs you and
 what is blocked, each waiting task's recommendation. **Task**: the decision card, then every
 attempt, output, check grade and the timeline. **Factory**: the stations, checks, roles and versions.
 **Metrics**: time per station, first-try pass rate, check pass rates, failures by root cause, human
-touchpoints, and costs as the agents report them.
+touchpoints, and cost, measured and reported kept apart (see [Cost](#cost)).
 
 The tinyfab ant is the logo and the tab icon. An empty board shows the ant and a line on how to
 start, and the live dot becomes a small bobbing ant while a task is being worked or checked (it

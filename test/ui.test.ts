@@ -63,7 +63,8 @@ describe("read-only UI server", () => {
     ]);
     expect(m.failures).toEqual({ failed_attempts: 2, tagged: { agent: 1 }, untagged: 1 });
     expect(m.human).toEqual({ approvals: { approved: 2 }, touchpoints_per_done_task: 2 });
-    expect(m.cost).toEqual({ reported_usd: 0.03, attempts: 3, unreported_attempts: 1 });
+    expect(m.cost).toEqual({ measured_usd: null, reported_usd: 0.03, attempts: 3, measured_attempts: 0, unreported_attempts: 1, attempts_without_cost: 1 });
+    expect(draft).toMatchObject({ reported_usd: 0.03, measured_usd: null });
     expect(m.agents.find((a: { name: string }) => a.name === "reviewer-1")).toMatchObject({ graded: 3, attempts: 0 });
 
     const f = await get("/api/factory").then((r) => r.json());

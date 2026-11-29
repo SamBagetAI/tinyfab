@@ -18,6 +18,7 @@ Status: 0.1 to 0.4 implemented (2026-11-29); `human` checks and team mode are no
 **Non-goals (v1)**
 - Running agents. tinyfab never starts, hosts or prompts an agent. Agents come to it.
 - Acting on the outside world. tinyfab never publishes, sends, merges or deploys. Its last state is "ready" and a human takes it from there.
+- Reading outside the project folder, with one exception: when a Claude Code agent passes its own session id to `agent_register`, tinyfab reads that one session's transcript under `~/.claude/projects`, read-only, to measure the agent's cost. It stores numbers only.
 - A visual factory editor. The file is the source of truth.
 - Multi-user auth, remote hosting, billing.
 
@@ -114,7 +115,7 @@ stations:
       max_attempts: int
       lease_minutes: int
       max_output_chars: int
-      budget_usd: number        # per task at this station, from agent-reported cost
+      budget_usd: number        # per task at this station, from measured cost, else agent-reported cost
 ```
 
 ### 5.2 Check types
@@ -249,7 +250,7 @@ One local server process serves MCP (Streamable HTTP on `127.0.0.1`) and the UI.
 
 | Tool | Who | What it does |
 |---|---|---|
-| `agent_register(name, roles[])` | agent | Opens a session; returns an agent id used in every later call |
+| `agent_register(name, roles[], claude_session_id?)` | agent | Opens a session; returns an agent id used in every later call. Claude Code sessions may pass their own session id so tinyfab measures their cost |
 | `factory_describe()` | any | Stations, roles, checks (holdout details hidden), current counts |
 | `factory_update(patch, reason)` | any | Proposes an edit to `factory.yaml`; validated, written, logged as an event |
 | `task_create(brief, station?, priority?, found_in?)` | any | Adds a task (default: first station). `found_in` links work found while doing another task; such a task starts at the first station |
@@ -278,7 +279,7 @@ One local server process serves MCP (Streamable HTTP on `127.0.0.1`) and the UI.
 ## 7. Data model (SQLite)
 
 - `tasks` (id, brief, station, state, priority, created_at, updated_at, found_in: the task this work was found in, or null)
-- `attempts` (id, task_id, station, agent_id, started_at, ended_at, outputs_index_json, evidence_json, cost_usd, tokens_in, tokens_out)
+- `attempts` (id, task_id, station, agent_id, started_at, ended_at, outputs_index_json, evidence_json, cost_usd, tokens_in, tokens_out, measured_usd, measured_tokens_json, measured_note)
 
 Outputs are stored as plain files, SQLite keeps only the index:
 
@@ -295,11 +296,11 @@ The `.tinyfab/` folder is readable, diffable and easy to review. Users choose wh
 - `checks` (id, attempt_id, name, type, status, score, output, run_by, started_at, ended_at)
 - `approvals` (id, task_id, station, decision, note, actor, via_agent_id, at)
 - `failures` (id, attempt_id, check_id, cause, note)
-- `agents` (id, name, roles_json, connected_at, last_seen)
+- `agents` (id, name, roles_json, connected_at, last_seen, client_session: the Claude Code session id, never returned)
 - `events` (id, at, task_id, type, actor, payload_json) : append-only, the source of truth for UI and metrics
 - `factory_versions` (id, at, hash, content, reason)
 
-Costs are self-reported by agents in `task_submit`. The UI labels them as reported, not measured.
+Cost comes in two kinds, kept apart. Reported cost is what an agent sends in `task_submit`. Measured cost is read by tinyfab from the agent's own Claude Code transcript when it opts in (`claude_session_id`), for the window from claim to submit, priced per model from a hand-kept table, and recorded with a `cost_measured` (or `cost_not_measured`) event. The UI labels each.
 
 ## 8. UI (read-only)
 
@@ -313,7 +314,7 @@ Served on `http://127.0.0.1:<port>`, live updates over Server-Sent Events. No wr
   - pass rate per check, attempts per task
   - failures by root cause (spec / harness / agent / other)
   - human touchpoints per task
-  - reported cost per task, per station, per agent
+  - measured and reported cost per task, per station, per agent
 
 ## 9. CLI
 
@@ -338,5 +339,5 @@ npx tinyfab mcp-config [claude|codex]              # prints the snippet to conne
 1. **Name:** `tinyfab`. **License:** MIT.
 2. **Human approval:** approval tools stay on "ask every time" in the agent (section 6.1). One-time codes are a possible later option, not v1.
 3. **Outputs:** files under `.tinyfab/`, indexed in SQLite (section 7).
-4. **Cost:** self-reported by agents in v1, labeled as such in the UI. Measured cost is a later integration.
+4. **Cost:** measured from the agent's own Claude Code transcript when it opts in, else self-reported by the agent; the UI labels which. Other clients keep reporting.
 5. **Team mode:** decided after 0.4, from what dogfooding shows. v1 code keeps agent and actor ids on every event so it can grow into identities.
