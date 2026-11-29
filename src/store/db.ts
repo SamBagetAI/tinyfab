@@ -109,8 +109,9 @@ export function openDb(path: string): Db {
 export const READ_BUSY_TIMEOUT_MS = 2000;
 
 /**
- * Opens an existing store for reading only: no schema changes, no writes.
- * With no server running it also creates no files (no `-wal`, no touched `-shm`).
+ * Opens an existing store for reading only: no schema changes, never a change to the database file.
+ * With no server running, and when `canOpenImmutable()` is true, it also creates no files (no `-wal`,
+ * no touched `-shm`). On older Node versions SQLite may create an empty `-wal` and a `-shm` next to it.
  */
 export function openDbReadOnly(path: string): Db {
   // A running server keeps the `-wal` file while it has the store open. Without one, nobody else is
@@ -122,8 +123,33 @@ export function openDbReadOnly(path: string): Db {
   return db;
 }
 
-/** Opens the store as an immutable file, or returns null when this Node cannot open `file:` URIs. */
+let uriSupport: boolean | undefined;
+
+/**
+ * Whether this Node can open SQLite `file:` URIs, and so open the store as immutable. Node 22.15 and
+ * later can; Node 22.13 and 22.14 take the URI as a plain file name. The probe opens an in-memory
+ * database, so it creates no file anywhere. The answer is cached.
+ */
+export function canOpenImmutable(): boolean {
+  if (uriSupport === undefined) {
+    try {
+      const probe = new DatabaseSync("file::memory:", { readOnly: true });
+      try {
+        // Without URI support the name is a file in the working folder; only an in-memory database has no file.
+        uriSupport = (probe.prepare("PRAGMA database_list").get() as { file: string }).file === "";
+      } finally {
+        probe.close();
+      }
+    } catch {
+      uriSupport = false;
+    }
+  }
+  return uriSupport;
+}
+
+/** Opens the store as an immutable file, or returns null when this Node cannot. */
 function openImmutable(path: string): Db | null {
+  if (!canOpenImmutable()) return null;
   const url = pathToFileURL(resolve(path));
   url.searchParams.set("immutable", "1");
   let db: Db | undefined;
