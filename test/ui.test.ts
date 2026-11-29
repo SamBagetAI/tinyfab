@@ -1,4 +1,6 @@
+import { mkdirSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/http.js";
 import type { Engine } from "../src/engine/engine.js";
@@ -84,9 +86,9 @@ describe("read-only UI server", () => {
     expect((await get("/api/tasks/999")).status).toBe(404);
   });
 
-  it("serves the UI files and stays read-only and local", async () => {
+  it("serves the classic UI files under /classic/ and stays read-only and local", async () => {
     running = await startServer(makeEngine(tempProject()), 0);
-    const html = await get("/").then((r) => r.text());
+    const html = await get("/classic/").then((r) => r.text());
     expect(html).toContain('<script src="/app.js">');
     expect((await get("/app.js")).headers.get("content-type")).toContain("javascript");
     expect((await get("/app.css")).status).toBe(200);
@@ -115,7 +117,7 @@ describe("read-only UI server", () => {
     expect(mark.headers.get("content-type")).toBe("image/svg+xml");
     expect(await mark.text()).not.toContain("animation");
 
-    const html = await get("/").then((r) => r.text());
+    const html = await get("/classic/").then((r) => r.text());
     expect(html).toContain('<link rel="icon" href="/ant-mark.svg" type="image/svg+xml" />');
     expect(html).toContain('<img src="/ant-mark.svg" alt=""');
 
@@ -127,6 +129,50 @@ describe("read-only UI server", () => {
 
     // Still read-only: the new files answer GET only.
     expect((await fetch(`http://127.0.0.1:${running.port}/ant.svg`, { method: "POST" })).status).toBe(405);
+  });
+
+  it("serves the built React UI at / from the files listed at start", async () => {
+    const web = join(tempProject(), "built-ui");
+    mkdirSync(join(web, "assets"), { recursive: true });
+    writeFileSync(join(web, "index.html"), '<!doctype html><div id="root"></div><script type="module" src="/assets/index-abc.js"></script>');
+    writeFileSync(join(web, "assets", "index-abc.js"), "console.log(1)");
+    writeFileSync(join(web, "assets", "index-abc.css"), "body{}");
+    writeFileSync(join(web, "assets", "font-abc.woff2"), "x");
+    writeFileSync(join(web, "assets", "notes.txt"), "not a UI file type");
+    running = await startServer(makeEngine(tempProject()), 0, "127.0.0.1", { webDir: web });
+
+    const index = await get("/");
+    expect(index.status).toBe(200);
+    expect(index.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(index.headers.get("cache-control")).toBe("no-cache");
+    expect(await index.text()).toContain('<div id="root">');
+    const js = await get("/assets/index-abc.js");
+    expect(js.headers.get("content-type")).toContain("text/javascript");
+    expect(js.headers.get("cache-control")).toContain("immutable");
+    expect((await get("/assets/index-abc.css")).headers.get("content-type")).toContain("text/css");
+    expect((await get("/assets/font-abc.woff2")).headers.get("content-type")).toBe("font/woff2");
+
+    // Only listed files: no other types, no unknown paths, no traversal, no writes.
+    expect((await get("/assets/notes.txt")).status).toBe(404);
+    expect((await get("/assets/missing.js")).status).toBe(404);
+    expect((await get("/assets/..%2F..%2Fpackage.json")).status).toBe(404);
+    expect((await get("/nope")).status).toBe(404);
+    expect((await fetch(`http://127.0.0.1:${running.port}/`, { method: "POST" })).status).toBe(405);
+    expect((await fetch(`http://127.0.0.1:${running.port}/assets/index-abc.js`, { method: "POST" })).status).toBe(405);
+    expect((await fetch(`http://127.0.0.1:${running.port}/classic/`, { method: "POST" })).status).toBe(405);
+
+    // The classic UI is still there until task 29.
+    const classic = await get("/classic");
+    expect(classic.url).toMatch(/\/classic\/$/);
+    expect(await classic.text()).toContain('<script src="/app.js">');
+  });
+
+  it("says how to build the UI when it is missing", async () => {
+    running = await startServer(makeEngine(tempProject()), 0, "127.0.0.1", { webDir: join(tempProject(), "no-ui") });
+    const res = await get("/");
+    expect(res.status).toBe(503);
+    expect(await res.text()).toContain("npm run build");
+    expect((await get("/api/board")).status).toBe(200);
   });
 
   it("streams events live", async () => {

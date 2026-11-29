@@ -260,13 +260,25 @@ Agents often cannot see their own token use, so tinyfab can measure it for Claud
 
 ## The UI
 
-`http://127.0.0.1:4317/`, read-only and live. **Board**: a column per station, what needs you and
-what is blocked, each waiting task's recommendation. **Task**: the decision card, then every
-attempt, output, check grade and the timeline. **Factory**: a live factory floor, then the stations,
-checks, roles and versions.
+`http://127.0.0.1:4317/`, read-only and live. **Floor** (home): the factory floor, then every task
+in a short list grouped by status: **Needs you** (waiting for your approval, or blocked), **Working**
+(an agent holds it, or its checks run) and **Waiting for an agent** (queued). Each row has the task
+number, a one-line title (the brief's first sentence; "Found while working on task N:" becomes a
+small "from #N"), a track with one cell per station plus "shipped" (filled behind, tall at the
+current station: yellow when it needs you, outlined when queued) and the status in words ("approve
+the plan", "building · builder-n", "queued for test"). Done tasks are one "N shipped" line that opens
+on the last 5. On a phone the track hides and the status is one word. **Task**: the decision card,
+then every attempt, output, check grade and the timeline. **Factory**: a live factory floor, then the
+stations, checks, roles and versions.
 **Metrics**: time per station, first-try pass rate, check pass rates, failures by root cause, human
 touchpoints, and cost by station, agent, role, task, retries and judge checks, measured and reported
 kept apart (see [Cost](#cost)).
+
+The home page is the new UI (React and shadcn/ui, in `web/`): Schibsted Grotesk for words and
+JetBrains Mono for numbers, ids and labels, both shipped in the package (nothing loads from the
+internet), square corners, hairline rules, and safety yellow only for what needs you. It follows the
+system's light or dark mode and stops moving under reduced motion. Task, Metrics and Factory are
+still the classic UI, at `/classic/`, until they move over.
 
 The tinyfab ant is the logo and the tab icon. An empty board shows the ant and a line on how to
 start, and the live dot becomes a small bobbing ant while a task is being worked or checked (it
@@ -299,7 +311,9 @@ name, so an agent that reconnects keeps its record:
 ## Develop
 
 ```bash
-npm install          # also builds dist/
+npm install          # also builds dist/ (the server, then the UI into dist/ui)
+npm run build        # the same, after a change; restart `tinyfab serve` to pick up a new UI build
+npm run dev:ui       # the UI with live reload, reading /api from a tinyfab on 4317 (TINYFAB_URL)
 npm test             # the whole suite, a few seconds, no network, no model
 npm run typecheck
 node scripts/demo.mjs /tmp/tf-demo && node dist/cli.js serve --dir /tmp/tf-demo   # made-up tasks

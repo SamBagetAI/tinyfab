@@ -27,12 +27,14 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
+      # npm ci runs `prepare`, which builds the server and the UI (dist/ui).
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
       - name: The package installs and runs
         run: |
           npm pack --silent --pack-destination "$RUNNER_TEMP"
+          tar -tzf "$RUNNER_TEMP"/tinyfab-*.tgz | grep -q "package/dist/ui/index.html"
           npm install --global --prefix "$RUNNER_TEMP/prefix" "$RUNNER_TEMP"/tinyfab-*.tgz
           "$RUNNER_TEMP/prefix/bin/tinyfab" --help
           "$RUNNER_TEMP/prefix/bin/tinyfab" init --template dev --dir "$RUNNER_TEMP/project"

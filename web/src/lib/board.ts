@@ -1,0 +1,166 @@
+// The home status list, as a pure model: /api/board (and the done count from /api/factory) in,
+// groups of rows out. No DOM, no fetch, so it is tested on its own (test/web-board.test.ts).
+
+export type TaskState = "queued" | "working" | "checking" | "awaiting_approval" | "blocked" | "done" | "cancelled";
+
+export interface BoardStation {
+  id: string;
+  role: string | null;
+  gate?: string | null;
+  description?: string | null;
+}
+
+export interface BoardTask {
+  id: number;
+  brief: string;
+  station: string;
+  state: TaskState | string;
+  agent_name?: string | null;
+  updated_at?: string;
+  entered_at?: string | null;
+}
+
+export interface Board {
+  stations: BoardStation[];
+  tasks: BoardTask[];
+}
+
+/** One cell of the track: a station in factory order, or the last "shipped" cell. */
+export interface Cell {
+  label: string;
+  /** past: filled; ahead: faint; here: the tall current cell. */
+  at: "past" | "here" | "ahead";
+  /** How the current cell is drawn: filled (working), outline (queued), needs (yellow). */
+  tone?: "filled" | "outline" | "needs";
+}
+
+export type Marker = "needs" | "working" | "waiting";
+
+export interface Row {
+  id: number;
+  title: string;
+  brief: string;
+  /** The task this one was found in or split from, when the brief says so. */
+  from: number | null;
+  marker: Marker;
+  track: Cell[];
+  /** The status in words, for the desktop row: "building", "approve the plan". */
+  state: string;
+  /** The agent holding the task, shown after the state in a lighter ink. */
+  who: string | null;
+  /** One word, for the phone row. */
+  short: string;
+}
+
+export interface Group {
+  key: Marker;
+  label: string;
+  rows: Row[];
+}
+
+export interface ListModel {
+  groups: Group[];
+  shipped: { count: number; recent: { id: number; title: string; brief: string }[] };
+}
+
+export const SHIPPED = "shipped";
+
+const PREFIX = /^\s*(?:found while working on task|split from task)\s+#?(\d+)\s*:\s*/i;
+
+/**
+ * A short title from a brief: the "Found while working on task N:" or "Split from task N:" prefix
+ * removed, then the first line and its first sentence, without the closing period, capitalized.
+ */
+export function cleanTitle(brief: string): { title: string; from: number | null } {
+  const m = PREFIX.exec(brief ?? "");
+  const rest = m ? brief.slice(m[0].length) : (brief ?? "");
+  const line = rest.trim().split("\n")[0] ?? "";
+  const sentence = line.split(/(?<=[.!?])\s+/)[0] ?? "";
+  const bare = sentence.replace(/[.]+$/, "").trim();
+  const title = bare.charAt(0).toUpperCase() + bare.slice(1);
+  return { title: title || `Task`, from: m ? Number(m[1]) : null };
+}
+
+const VERB: Record<string, string> = {
+  plan: "planning",
+  build: "building",
+  test: "testing",
+  draft: "drafting",
+  review: "reviewing",
+};
+
+/** The track: one cell per station in factory order, then "shipped". */
+export function trackFor(task: Pick<BoardTask, "station" | "state">, stations: BoardStation[]): Cell[] {
+  const labels = [...stations.map((s) => s.id), SHIPPED];
+  if (task.state === "done") return labels.map((label, i) => ({ label, at: i < labels.length - 1 ? "past" : "here", tone: i < labels.length - 1 ? undefined : "filled" }));
+  const here = Math.max(0, stations.findIndex((s) => s.id === task.station));
+  const tone: Cell["tone"] =
+    task.state === "awaiting_approval" || task.state === "blocked" ? "needs" : task.state === "queued" ? "outline" : "filled";
+  return labels.map((label, i) => (i < here ? { label, at: "past" } : i === here ? { label, at: "here", tone } : { label, at: "ahead" }));
+}
+
+function markerOf(state: string): Marker | null {
+  if (state === "awaiting_approval" || state === "blocked") return "needs";
+  if (state === "working" || state === "checking") return "working";
+  if (state === "queued") return "waiting";
+  return null;
+}
+
+/** The status in words, long and short. */
+export function stateWords(task: Pick<BoardTask, "station" | "state" | "agent_name">): { state: string; who: string | null; short: string } {
+  switch (task.state) {
+    case "awaiting_approval":
+      // "approve the plan"; a station already named "approve" just says "approve".
+      return { state: task.station === "approve" ? "approve" : `approve the ${task.station}`, who: null, short: "approve" };
+    case "blocked":
+      return { state: "unblock", who: null, short: "unblock" };
+    case "working":
+      return { state: VERB[task.station] ?? task.station, who: task.agent_name ?? null, short: task.station };
+    case "checking":
+      return { state: "checking", who: null, short: "checking" };
+    case "queued":
+      return { state: `queued for ${task.station}`, who: null, short: "queued" };
+    default:
+      return { state: String(task.state), who: null, short: String(task.state) };
+  }
+}
+
+const GROUPS: { key: Marker; label: string }[] = [
+  { key: "needs", label: "Needs you" },
+  { key: "working", label: "Working" },
+  { key: "waiting", label: "Waiting for an agent" },
+];
+
+/**
+ * The list: Needs you, Working, Waiting for an agent (empty groups left out), in the board's order.
+ * Done tasks become one "N shipped" line; `doneCount` is the store's count (the board only returns
+ * the latest done tasks). Cancelled tasks are hidden.
+ */
+export function listModel(board: Board, doneCount?: number, recentShipped = 5): ListModel {
+  const stations = board.stations ?? [];
+  const tasks = board.tasks ?? [];
+  const rows: Row[] = [];
+  for (const t of tasks) {
+    const marker = markerOf(t.state);
+    if (!marker) continue;
+    const { title, from } = cleanTitle(t.brief);
+    rows.push({ id: t.id, title, brief: t.brief, from, marker, track: trackFor(t, stations), ...stateWords(t) });
+  }
+  const groups = GROUPS.map((g) => ({ ...g, rows: rows.filter((r) => r.marker === g.key) })).filter((g) => g.rows.length > 0);
+  const done = tasks
+    .filter((t) => t.state === "done")
+    .sort((a, b) => String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? "")) || b.id - a.id);
+  return {
+    groups,
+    shipped: {
+      count: Math.max(doneCount ?? 0, done.length),
+      recent: done.slice(0, recentShipped).map((t) => ({ id: t.id, title: cleanTitle(t.brief).title, brief: t.brief })),
+    },
+  };
+}
+
+/** The store's done count, summed over the stations of /api/factory. */
+export function doneCountOf(factory: { stations?: { counts?: Record<string, number> }[] } | null | undefined): number | undefined {
+  if (!factory?.stations) return undefined;
+  return factory.stations.reduce((n, s) => n + (s.counts?.done ?? 0), 0);
+}
