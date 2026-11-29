@@ -79,7 +79,7 @@ export function App() {
           </span>
         </header>
         <main aria-live="polite">
-          {taskId != null ? <TaskPage id={taskId} tick={tick} /> : <Home board={board} factory={factory} metrics={metrics} error={error} />}
+          {taskId != null ? <TaskPage id={taskId} tick={tick} /> : <Home board={board} factory={factory} metrics={metrics} error={error} live={live} />}
         </main>
       </div>
     </TooltipProvider>
