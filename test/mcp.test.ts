@@ -171,7 +171,7 @@ describe("MCP server: claims that wait for work", () => {
     const waiting = call(writer, "task_claim", { role: "writer", wait_seconds: 10 });
     await untilTrue(() => listenerCount(engine) === baseline + 1);
     clock += 60_000;
-    const t = await call(human, "task_create", { brief: "Note to beta users", station: "draft" });
+    const t = await call(human, "task_create_at", { brief: "Note to beta users", station: "draft" });
     const started = Date.now();
     const claim = await waiting;
     expect(Date.now() - started).toBeLessThan(1000);
@@ -219,10 +219,10 @@ describe("MCP server: claims that wait for work", () => {
     const wb = call(b, "task_claim", { role: "writer", wait_seconds: 10 }).then((r) => (results.b = r));
     await untilTrue(() => listenerCount(engine) === baseline + 2);
 
-    const t1 = await call(human, "task_create", { brief: "First", station: "draft" });
+    const t1 = await call(human, "task_create_at", { brief: "First", station: "draft" });
     await untilTrue(() => Object.keys(results).length === 1);
     expect(listenerCount(engine)).toBe(baseline + 1);
-    const t2 = await call(human, "task_create", { brief: "Second", station: "draft" });
+    const t2 = await call(human, "task_create_at", { brief: "Second", station: "draft" });
     await Promise.all([wa, wb]);
     expect([results.a!.task.id, results.b!.task.id].sort()).toEqual([t1.id, t2.id]);
     expect(results.a!.task.claimed_by).not.toBe(results.b!.task.claimed_by);
@@ -239,7 +239,7 @@ describe("MCP server: claims that wait for work", () => {
     await call(reviewer, "agent_register", { name: "reviewer-1", roles: ["reviewer"] });
     await call(human, "agent_register", { name: "sam" });
 
-    const t = await call(human, "task_create", { brief: "Note to beta users", station: "draft" });
+    const t = await call(human, "task_create_at", { brief: "Note to beta users", station: "draft" });
     await call(writer, "task_claim", { role: "writer" });
 
     const baseline = listenerCount(engine);
@@ -280,7 +280,7 @@ describe("MCP server: claims that wait for work", () => {
     await pending;
     await untilTrue(() => listenerCount(engine) === baseline);
 
-    const t = await call(human, "task_create", { brief: "Nobody is waiting", station: "draft" });
+    const t = await call(human, "task_create_at", { brief: "Nobody is waiting", station: "draft" });
     expect((await call(human, "task_get", { task_id: t.id })).task.state).toBe("queued");
   });
 
@@ -295,7 +295,7 @@ describe("MCP server: claims that wait for work", () => {
     await call(second, "agent_register", { name: "writer-2", roles: ["writer"] });
     await call(human, "agent_register", { name: "sam" });
 
-    const t = await call(human, "task_create", { brief: "Note to beta users", station: "draft" });
+    const t = await call(human, "task_create_at", { brief: "Note to beta users", station: "draft" });
     await call(first, "task_claim", { role: "writer" });
     const baseline = listenerCount(engine);
     const waiting = call(second, "task_claim", { role: "writer", wait_seconds: 10 });

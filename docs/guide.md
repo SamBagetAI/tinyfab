@@ -152,8 +152,9 @@ attempts and `new_work`, a one-line reminder of how to file work found along the
 
 An agent that finds work outside its task files it instead of doing it or forgetting it:
 `task_create` with `found_in` set to the id of the task it was working on. The new task starts at
-the first station, so it waits for your approval like any other. Its Task page shows "Found while working on #N", the parent lists its follow-ups, and the
-parent's timeline gets a `follow_up_filed` event. Every template's station instructions say so.
+the first station, so it waits for your approval like any other. Its Task page shows "Found while
+working on #N", the parent lists its follow-ups, and the parent's timeline gets a `follow_up_filed`
+event. Every template's station instructions say so.
 
 ## Standing agents
 
@@ -178,8 +179,8 @@ Paste this into each session, with its name and role:
 Use the tinyfab MCP tools. Call agent_register with name "builder-1", roles ["builder"] and
 claude_session_id set to the output of `echo $CLAUDE_CODE_SESSION_ID`. Then loop: call task_claim with role "builder" and wait_seconds 300. If it returns no task, claim
 again. If it returns a task, do the work as the station instructions say, call task_heartbeat on
-long work, then task_submit, then claim again. Never call task_approve, task_reject, task_unblock
-or factory_update.
+long work, then task_submit, then claim again. Never call task_approve, task_reject, task_unblock,
+task_create_at or factory_update.
 ```
 
 For the reviewer, use `check_claim` with `wait_seconds: 300` and `check_report` instead.
