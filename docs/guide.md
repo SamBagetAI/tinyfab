@@ -19,7 +19,7 @@ tinyfab serve                              # MCP at http://127.0.0.1:4317/mcp, U
 | `tinyfab init [--template content\|dev\|blank]` | Writes the starter files; never overwrites one that exists. |
 | `tinyfab serve [--port 4317]` | Runs the MCP server and the UI, for this machine only. |
 | `tinyfab validate` | Checks `factory.yaml` and says what is wrong in plain words. |
-| `tinyfab status` | Prints the board. Reads only: safe next to a running server, and waits up to 2 seconds if the server is busy writing. |
+| `tinyfab status` | Prints the board. Reads only: safe next to a running server, and waits up to 2 seconds if the server is busy writing. With no server running it creates no files; with one running, SQLite may update its shared-memory file (`tinyfab.db-shm`), which is normal. |
 | `tinyfab mcp-config [claude\|codex]` | Prints how to connect an agent and keep human actions on "ask". |
 
 All commands take `--dir <folder>`. Everything tinyfab keeps lives in that folder: the database in
