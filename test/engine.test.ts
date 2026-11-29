@@ -54,6 +54,7 @@ describe("engine: content factory end to end", () => {
     const j = e.claimCheck(reviewer.id)!;
     expect(j.check).toMatchObject({ name: "claims", pass: "score >= 4" });
     expect(j.rubric).toContain("Invented personal claims");
+    expect(j.guides.map((g) => g.path)).toEqual(["guides/voice.md", "guides/audience.md"]);
     expect(j.outputs.text).toBe(SHORT);
     expect(j.task.brief).toContain("software factories");
     const f = await e.reportCheck(reviewer.id, j.check.id, 2, 'Cut "I read this last week": not in the brief.');

@@ -361,6 +361,7 @@ export class Engine {
       station: { id: station.id, description: station.description },
       attempt: { id: row.attempt_id, n: row.n },
       rubric: existsSync(rubricPath) ? readFileSync(rubricPath, "utf8") : `(missing rubric ${check.rubric})`,
+      guides: this.guidesFor(row.role),
       outputs,
       evidence: row.evidence_json ? JSON.parse(row.evidence_json) : [],
       how_to_report: `Grade the outputs against the brief and the rubric only. Call check_report with a score and comments; it passes when ${check.pass}. On a fail, the comments become the worker's feedback: say exactly what to fix.`,
