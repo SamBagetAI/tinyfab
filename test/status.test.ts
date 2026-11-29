@@ -98,10 +98,10 @@ describe("tinyfab status", () => {
   it("sees the latest writes while a server has the store open", () => {
     const root = tempProject();
     const { db, engine } = fileEngine(root);
-    engine.createTask("x", "first", "draft");
+    createAt(engine, "first", "draft");
     expect(existsSync(join(root, ".tinyfab", "tinyfab.db-wal"))).toBe(true);
     expect(status(root)).toMatch(/^draft\s+role writer\s+queued: 1$/m);
-    engine.createTask("x", "second", "draft");
+    createAt(engine, "second", "draft");
     expect(status(root)).toMatch(/^draft\s+role writer\s+queued: 2$/m);
     db.close();
   });

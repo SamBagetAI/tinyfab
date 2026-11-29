@@ -145,13 +145,13 @@ describe("engine: content factory end to end", () => {
     const r1 = e.registerAgent("r1", ["reviewer"]);
     const r2 = e.registerAgent("r2", ["reviewer"]);
     const other = e.registerAgent("other", ["writer"]);
-    const judged = e.createTask("x", "judged", "draft");
+    const judged = createAt(e, "judged", "draft");
     e.claim(w1.id, "writer");
     await e.submit(w1.id, judged.id, { text: SHORT, sources: "s" });
     const j = e.claimCheck(r1.id)!;
-    const t1 = e.createTask("x", "one", "draft");
-    const t2 = e.createTask("x", "two", "draft");
-    const t3 = e.createTask("x", "three", "draft");
+    const t1 = createAt(e, "one", "draft");
+    const t2 = createAt(e, "two", "draft");
+    const t3 = createAt(e, "three", "draft");
     expect(e.claim(w2.id, "writer")!.task.id).toBe(t1.id);
     expect(e.claim(r1.id, "reviewer")).toBeNull();
     // One session registered as w2 and then as r1; it also claimed a second task as w2.

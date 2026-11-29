@@ -349,7 +349,7 @@ describe("MCP server: a session that ends frees its work", () => {
     const { human, port } = await setup();
     const first = await connect(port);
     await call(first, "agent_register", { name: "writer-1", roles: ["writer"] });
-    const t = await call(human, "task_create", { brief: "Note to beta users", station: "draft" });
+    const t = await call(human, "task_create_at", { brief: "Note to beta users", station: "draft" });
     expect((await call(first, "task_claim", { role: "writer" })).task.id).toBe(t.id);
 
     await (first.transport as StreamableHTTPClientTransport).terminateSession();
@@ -372,7 +372,7 @@ describe("MCP server: a session that ends frees its work", () => {
     const { human, port } = await setup(50);
     const writer = await connect(port);
     await call(writer, "agent_register", { name: "writer-1", roles: ["writer"] });
-    const t = await call(human, "task_create", { brief: "Note to beta users", station: "draft" });
+    const t = await call(human, "task_create_at", { brief: "Note to beta users", station: "draft" });
     await call(writer, "task_claim", { role: "writer" });
     // Give the client's GET event stream time to open, so its drop is a sign of a dead client.
     await new Promise((r) => setTimeout(r, 100));
@@ -390,7 +390,7 @@ describe("MCP server: a session that ends frees its work", () => {
     const { human, port } = await setup(400);
     const { client: writer, streams } = await connectDroppable(port);
     await call(writer, "agent_register", { name: "writer-1", roles: ["writer"] });
-    const t = await call(human, "task_create", { brief: "Note to beta users", station: "draft" });
+    const t = await call(human, "task_create_at", { brief: "Note to beta users", station: "draft" });
     await call(writer, "task_claim", { role: "writer" });
 
     streams.at(-1)!.abort();
@@ -408,7 +408,7 @@ describe("MCP server: a session that ends frees its work", () => {
     await call(writer, "agent_register", { name: "writer-1", roles: ["writer", "reviewer"] });
     await call(r1, "agent_register", { name: "reviewer-1", roles: ["reviewer"] });
     await call(r2, "agent_register", { name: "reviewer-2", roles: ["reviewer"] });
-    const t = await call(human, "task_create", { brief: "Note to beta users", station: "draft" });
+    const t = await call(human, "task_create_at", { brief: "Note to beta users", station: "draft" });
     await call(writer, "task_claim", { role: "writer" });
     await call(writer, "task_submit", { task_id: t.id, outputs: { text: "Short and true.", sources: "changelog" } });
     const j = await call(r1, "check_claim", {});
@@ -429,7 +429,7 @@ describe("MCP server: a session that ends frees its work", () => {
     await call(idle, "agent_register", { name: "writer-idle", roles: ["writer"] });
     const writer = await connect(port);
     await call(writer, "agent_register", { name: "writer-1", roles: ["writer"] });
-    const t = await call(human, "task_create", { brief: "Note to beta users", station: "draft" });
+    const t = await call(human, "task_create_at", { brief: "Note to beta users", station: "draft" });
     await call(writer, "task_claim", { role: "writer" });
     const before = (await call(human, "trace_get", { task_id: t.id })).length;
 
