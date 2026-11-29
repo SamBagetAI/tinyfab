@@ -502,7 +502,11 @@ export class Engine {
         TINYFAB_ATTEMPT: String(attempt.n),
         TINYFAB_ATTEMPT_DIR: dir,
       };
-      for (const [name, file] of Object.entries(paths)) env[`TINYFAB_OUTPUT_${name.toUpperCase().replace(/-/g, "_")}`] = join(this.root, file);
+      for (const [name, file] of Object.entries(paths)) env[`TINYFAB_OUTPUT_${envName(name)}`] = join(this.root, file);
+      // Outputs of earlier stations (e.g. the build branch, for a check at the test station).
+      for (const up of this.upstreamIndexes(taskId, station.id)) {
+        for (const [name, file] of Object.entries(up.index)) env[`TINYFAB_UPSTREAM_${envName(up.station)}_${envName(name)}`] = join(this.root, file);
+      }
       const before = Object.fromEntries(Object.entries(paths).map(([name, file]) => [name, fileStamp(join(this.root, file))]));
       if (check.type === "holdout") env.TINYFAB_HOLDOUT_DIR = expandHome(check.files);
       const r = await runCommand(check.run, { cwd: this.root, env, timeoutS: check.timeout_s });
@@ -904,8 +908,8 @@ export class Engine {
       .all(taskId);
   }
 
-  /** Outputs of the latest passed attempt at every other station this task went through (e.g. the approved plan). */
-  private upstreamOutputs(taskId: number, stationId: string) {
+  /** Output files (paths relative to the root) of the latest passed attempt at every other station this task went through. */
+  private upstreamIndexes(taskId: number, stationId: string) {
     const rows = this.db
       .prepare(
         `SELECT station, outputs_index_json FROM attempts WHERE id IN (
@@ -913,15 +917,19 @@ export class Engine {
          ORDER BY id`,
       )
       .all(taskId, stationId) as { station: string; outputs_index_json: string | null }[];
-    return rows.map((r) => {
-      const index: Record<string, string> = r.outputs_index_json ? JSON.parse(r.outputs_index_json) : {};
+    return rows.map((r) => ({ station: r.station, index: (r.outputs_index_json ? JSON.parse(r.outputs_index_json) : {}) as Record<string, string> }));
+  }
+
+  /** Outputs of the latest passed attempt at every other station this task went through (e.g. the approved plan). */
+  private upstreamOutputs(taskId: number, stationId: string) {
+    return this.upstreamIndexes(taskId, stationId).map(({ station, index }) => {
       const outputs = Object.fromEntries(
         Object.entries(index).map(([name, file]) => {
           const p = join(this.root, file);
           return [name, existsSync(p) ? readFileSync(p, "utf8") : "(missing file)"];
         }),
       );
-      return { station: r.station, outputs };
+      return { station, outputs };
     });
   }
 
@@ -991,6 +999,11 @@ function fileStamp(path: string): string | null {
   if (!existsSync(path)) return null;
   const mtime = statSync(path, { bigint: true }).mtimeNs;
   return `${mtime}:${createHash("sha256").update(readFileSync(path)).digest("hex")}`;
+}
+
+/** An output or station name as it appears in an environment variable: `release-notes` becomes `RELEASE_NOTES`. */
+function envName(name: string) {
+  return name.toUpperCase().replace(/-/g, "_");
 }
 
 /** Reads a holdout scorer's verdict: the last stdout line that is JSON {pass, score?, summary?}. */
