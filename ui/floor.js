@@ -28,7 +28,8 @@ const box = (t) => ({ id: t.id, state: t.state, brief: t.brief ?? "" });
  * - belt: the station's active tasks; booth (human gates): the tasks waiting for a person.
  * - truck: the number of done tasks, from the factory counts (the board only returns the latest 30).
  * - metrics (optional, /api/metrics): the first agent's record on its ant's tag (`stats`: tasks shipped
- *   and first-try streak) and each station's passes today (`passedToday`). Without metrics, both are null.
+ *   and first-try streak) and each agent station's passes today (`passedToday`). Null without metrics,
+ *   and always null at a human-only station.
  */
 export function floorModel(board, factory, metrics, max = MAX_BOXES) {
   const tasks = (board && board.tasks) || [];
@@ -52,7 +53,8 @@ export function floorModel(board, factory, metrics, max = MAX_BOXES) {
       role: s.role ?? null,
       gate,
       ant,
-      passedToday: metrics ? (passedToday.get(s.id) ?? 0) : null,
+      // A human-only station records approvals, not attempts, so it has no pass count to show.
+      passedToday: metrics && !human ? (passedToday.get(s.id) ?? 0) : null,
       belt: cap(onBelt.map(box), max),
       booth: gate ? { ...cap(atBooth.map(box), max), waiting: atBooth.filter((t) => t.state === "awaiting_approval").length } : null,
     };
@@ -202,7 +204,7 @@ function boothCell(s, x0) {
     <path d="M${x0 + 78} ${BELT} V${BELT - 90}" class="fl-ink" stroke-width="3" stroke-linecap="round"/>
     ${flag}
     ${stack(s.booth, x0 + 90, BELT, 2)}
-    ${label(x0 + BOOTH_W / 2, BELT + 40, s.role ? `${s.id}: human gate` : signText(s), "fl-station-id")}
+    ${label(x0 + BOOTH_W / 2, BELT + 40, s.role ? `${s.id}: human gate` : s.id, "fl-station-id")}
   </g>`;
 }
 

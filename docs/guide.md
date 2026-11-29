@@ -293,7 +293,8 @@ name, so an agent that reconnects keeps its record:
   second attempt, ends it. Released, expired and closed attempts are skipped: their work was never
   judged. Hidden when it is 0.
 - **Today** (`passed_today` on each station): attempts that passed at that station and ended today,
-  in the server's local time zone.
+  in the server's local time zone. Shown on agent stations only: a human-only gate records
+  approvals, not attempts, so its booth shows just its name.
 
 ## Develop
 

@@ -137,8 +137,18 @@ describe("factory floor game stats", () => {
     expect(svg).toContain(">7 shipped · 3 in a row<");
     expect(svg).toContain(">plan · 4 today<");
     expect(svg).toContain(">build · 0 today<");
-    expect(svg).toContain(">merge-ready · 0 today<");
+    expect(svg).toContain(">merge-ready<"); // a human booth shows no count: it records approvals, not attempts
     expect(svg).toContain("builder-l working (7 shipped · 3 in a row), 0 passed today");
+  });
+
+  it("shows no pass count at a human-only booth, even when the metrics list it", () => {
+    const m = floorModel(board, factory({}), { ...metrics, stations: [...metrics.stations.filter((s) => s.id !== "merge-ready"), { id: "merge-ready", passed_today: 5 }] });
+    const booth = m.stations.find((s: { id: string }) => s.id === "merge-ready");
+    expect(booth.passedToday).toBeNull();
+    const svg = floorSvg(m);
+    expect(svg).toContain(">merge-ready<");
+    expect(svg).not.toContain("merge-ready · ");
+    expect(svg).toContain("merge-ready: 0 tasks; done");
   });
 
   it("hides the streak when it is zero, and the tag of a napping ant", () => {
