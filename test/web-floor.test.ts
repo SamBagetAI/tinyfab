@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { Floor } from "../web/src/floor/Floor";
 import { FloorError } from "../web/src/floor/FloorError";
-import { floorModel, MAX_CRATES, phoneLabel, type FloorModel } from "../web/src/floor/model";
+import { floorModel, MAX_CRATES, type FloorModel } from "../web/src/floor/model";
 
 // The factory floor of the React UI (web/src/floor), from /api/board, the done count and /api/metrics.
 // The cases of test/ui-floor.test.ts (the classic floor), ported to the new model and drawing.
@@ -44,34 +44,39 @@ describe("web floor model", () => {
   const m = floorModel(board, 42);
   const col = (id: string) => m.columns.find((c) => c.id === id)!;
 
-  it("numbers one column per station, the human-only station as YOUR DESK, then shipped", () => {
+  it("numbers one column per agent station, then one YOUR DESK, then shipped", () => {
     expect(m.columns.map((c) => c.label)).toEqual(["01 PLAN", "02 BUILD", "03 TEST", "04 REVIEW", "05 POLISH", "06 YOUR DESK"]);
     expect(m.shippedLabel).toBe("07 SHIPPED");
-    const content = floorModel({ stations: CONTENT, tasks: [] }, 3);
-    expect(content.columns.map((c) => c.label)).toEqual(["01 YOUR DESK", "02 DRAFT", "03 YOUR DESK"]);
-    expect(content.shippedLabel).toBe("04 SHIPPED");
-    expect(content.columns.map((c) => c.ant)).toEqual(["asleep", "asleep", "asleep"]);
+    const content = floorModel({ stations: CONTENT, tasks: [task(1, "brief", "awaiting_approval"), task(2, "approve", "awaiting_approval")] }, 3);
+    expect(content.columns.map((c) => c.label)).toEqual(["01 DRAFT", "02 YOUR DESK"]);
+    expect(content.shippedLabel).toBe("03 SHIPPED");
+    expect(content.columns[1]).toMatchObject({ desk: true, waiting: 2, ant: "needs" });
   });
 
-  it("gives each ant its state: needs you, working, idle or asleep", () => {
-    expect(col("plan")).toMatchObject({ ant: "needs", waiting: 1, tool: "clipboard" });
-    // A blocked task needs the human too (task_unblock), even with an agent at work there.
-    expect(col("build")).toMatchObject({ ant: "needs", waiting: 1, agents: ["builder-l"], tool: "hammer" });
+  it("brings every task that waits for you to the one desk, from every gate", () => {
+    expect(col("desk")).toMatchObject({ desk: true, ant: "needs", waiting: 3, tool: "none", passedToday: null });
+    expect(col("desk").crates.map((k) => [k.id, k.station])).toEqual([
+      [1, "plan"],
+      [4, "build"],
+      [6, "merge-ready"],
+    ]);
+    expect(m.columns.some((c) => c.id === "merge-ready")).toBe(false);
+    const calm = floorModel({ stations: DEV, tasks: [] }, 0);
+    expect(calm.columns.at(-1)).toMatchObject({ desk: true, ant: "asleep", waiting: 0, crates: [] });
+  });
+
+  it("gives each station's ant its state and its role's tool", () => {
+    expect(col("plan")).toMatchObject({ ant: "idle", tool: "clipboard" });
+    expect(col("build")).toMatchObject({ ant: "working", agents: ["builder-l"], tool: "wrench" });
     expect(col("review")).toMatchObject({ ant: "working", tool: "magnifier" });
     expect(col("test")).toMatchObject({ ant: "idle", tool: "checklist" });
-    expect(col("polish")).toMatchObject({ ant: "asleep", tool: "none", crates: [] });
-    expect(col("merge-ready")).toMatchObject({ desk: true, ant: "needs", waiting: 1, tool: "none" });
+    expect(col("polish")).toMatchObject({ ant: "asleep", tool: "wrench", crates: [] });
+    expect(floorModel({ stations: CONTENT, tasks: [] }).columns[0]!.tool).toBe("pen");
     expect(m.moving).toBe(true);
-    const working = floorModel({ stations: DEV, tasks: [task(3, "build", "working", { agent_name: "builder-l" })] }, 0);
-    expect(working.columns[1]).toMatchObject({ ant: "working", agents: ["builder-l"] });
   });
 
   it("keeps open tasks only, oldest first", () => {
-    expect(col("build").crates.map((k) => [k.id, k.state])).toEqual([
-      [3, "working"],
-      [4, "blocked"],
-    ]);
-    expect(col("merge-ready").crates.map((k) => k.id)).toEqual([6]);
+    expect(col("build").crates.map((k) => [k.id, k.state])).toEqual([[3, "working"]]);
     const order = floorModel(
       {
         stations: DEV,
@@ -86,26 +91,19 @@ describe("web floor model", () => {
     expect(order.columns[1]!.crates.map((k) => k.id)).toEqual([9, 5, 2]);
   });
 
-  it("caps the crates per station and counts the rest on a +N crate", () => {
+  it("caps the crates per column and counts the rest on a +N crate", () => {
     const many = floorModel({ stations: DEV, tasks: Array.from({ length: MAX_CRATES + 4 }, (_, i) => task(i + 1, "build", "queued")) }, 0);
     expect(many.columns[1]!.crates).toHaveLength(MAX_CRATES);
     expect(many.columns[1]!.more).toBe(4);
     expect(draw(many)).toContain(">+4<");
+    const waiting = floorModel({ stations: DEV, tasks: Array.from({ length: 5 }, (_, i) => task(i + 1, "plan", "awaiting_approval")) }, 0);
+    expect(waiting.columns.at(-1)).toMatchObject({ waiting: 5, more: 2 });
   });
 
   it("carries the shipped count to the truck and sums up the floor in words", () => {
     expect(m.shipped).toBe(42);
-    expect(m.summary).toBe("1 waits for you at plan, 1 in plan, 1 waits for you at build, 1 in build, 1 in test, 1 in review, 1 waits for you at merge-ready, 42 shipped");
+    expect(m.summary).toBe("1 in plan, 1 in build, 1 in test, 1 in review, 3 wait for you, 42 shipped");
     expect(floorModel({ stations: DEV, tasks: [] }, 0).summary).toBe("Nothing on the line, 0 shipped");
-  });
-
-  it("focuses the phone on the station that needs you, else the busiest", () => {
-    expect(m.focus).toBe(0);
-    expect(phoneLabel(m.columns[0]!)).toBe("PLAN · YOU");
-    const busy = floorModel({ stations: DEV, tasks: [task(1, "build", "queued"), task(2, "test", "working", { agent_name: "tester-s" }), task(3, "test", "queued")] }, 0);
-    expect(busy.focus).toBe(2);
-    expect(phoneLabel(busy.columns[2]!)).toBe("TEST · tester-s");
-    expect(phoneLabel(busy.columns[5]!)).toBe("YOUR DESK");
   });
 
   it("shows task 20's passes today only when /api/metrics has them, never at your desk", () => {
@@ -124,8 +122,8 @@ describe("web floor model", () => {
   });
 
   it("works on an empty or missing board", () => {
-    expect(floorModel(undefined).columns).toEqual([]);
-    expect(draw(floorModel({ stations: [], tasks: [] }, 0))).toContain("01 SHIPPED");
+    expect(floorModel(undefined).columns.map((c) => c.label)).toEqual(["01 YOUR DESK"]);
+    expect(draw(floorModel({ stations: [], tasks: [] }, 0))).toContain("02 SHIPPED");
   });
 });
 
@@ -137,20 +135,21 @@ describe("web floor drawing", () => {
   const html = draw(floorModel(board, 13));
 
   it("links every crate to its task with a label in words", () => {
-    expect(html).toContain('<a href="#/task/1" class="fl-crate" aria-label="Task #1, needs you: task 1">');
-    expect(html).toContain('aria-label="Task #3, being worked: task 3"');
-    expect(html).toContain('aria-label="Factory floor: 1 waits for you at plan, 1 in build, 1 waits for you at merge-ready, 13 shipped"');
+    expect(html).toContain('<a href="#/task/1" class="fl-crate" aria-label="Task #1 at plan, needs you: task 1">');
+    expect(html).toContain('aria-label="Task #3 at build, being worked: task 3"');
+    expect(html).toContain('aria-label="Factory floor: 1 in build, 2 wait for you, 13 shipped"');
   });
 
-  it("raises the YOU sign and the yellow flag when a task waits for you", () => {
-    expect(html.match(/>YOU</g)?.length).toBeGreaterThanOrEqual(2);
+  it("raises the YOU sign and the hard-hat yellow flag at the one desk when a task waits for you", () => {
+    expect(html.match(/>YOU</g)?.length).toBe(1);
     expect(html).toContain('fill="#fab219" stroke="#141414" stroke-width="2" stroke-linejoin="round" class="fl-flag"');
     const calm = draw(floorModel({ stations: DEV, tasks: [task(3, "build", "working", { agent_name: "builder-l" })] }, 0));
     expect(calm).not.toContain(">YOU<");
     expect(calm).not.toContain("fl-flag");
+    expect(calm).toContain('fill="#fab219"'); // the lowered flag stays hard-hat yellow
   });
 
-  it("puts the working agent's name under its ant and swings the builder's hammer", () => {
+  it("puts the working agent's name under its ant and swings the builder's wrench", () => {
     expect(html).toContain('class="who"');
     expect(html).toContain(">builder-l<");
     expect(html).toContain("fl-swing");
@@ -178,6 +177,7 @@ describe("web floor drawing", () => {
     expect(still).not.toMatch(/<animate/);
     expect(still).not.toMatch(/class="[^"]*\bfl-(belt|roll|bob|swing|tick|scan|sign|flag|z1|z2|slide)\b/);
     expect(still).toContain(">YOU<"); // the same picture, standing still
+    expect(still).toContain('class="floor-line"');
   });
 
   it("shows the snapped belt and a reload lever on an error", () => {

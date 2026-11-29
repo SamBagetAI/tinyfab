@@ -79,7 +79,7 @@ const STATE_WORDS: Record<string, string> = {
 
 /** A task as a crate with its number stencilled on it, linked to the task. */
 export function CrateBox({ crate, x, y, w, h, href, slide }: { crate: Crate; x: number; y: number; w: number; h: number; href: string; slide: boolean }) {
-  const label = `Task #${crate.id}, ${STATE_WORDS[crate.state] ?? crate.state}: ${crate.brief}`;
+  const label = `Task #${crate.id} at ${crate.station}, ${STATE_WORDS[crate.state] ?? crate.state}: ${crate.brief}`;
   const size = Math.round(h * 0.32);
   return (
     <a href={href} className={`fl-crate${slide ? " fl-slide" : ""}`} aria-label={label}>
@@ -107,19 +107,29 @@ export function MoreCrate({ n, x, y, w, h }: { n: number; x: number; y: number; 
 }
 
 /**
- * The tool the ant holds, drawn around its grip at (x, y): hammer (builder), checklist (tester),
- * clipboard (planner), magnifier (reviewer). `working` animates it, when motion is on.
+ * The tool the ant holds, drawn around its grip at (x, y): wrench (builder and any other role),
+ * checklist (tester), clipboard (planner), magnifier (reviewer), pen (writer). `working` animates it, when motion is on.
  */
 export function ToolFor({ tool, x, y, s = 1, working, motion }: { tool: Tool; x: number; y: number; s?: number; working: boolean; motion: boolean }) {
   const move = working && motion;
   const t = `translate(${x} ${y}) scale(${s})`;
   switch (tool) {
-    case "hammer":
+    case "wrench":
       return (
         <g transform={t} aria-hidden="true">
           <g className={move ? "fl-swing" : undefined}>
-            <path d="M0 0 l14 -12" stroke={INK} strokeWidth="3" strokeLinecap="round" />
-            <path d="M9 -17 l10 10" stroke={INK} strokeWidth="5" strokeLinecap="round" />
+            <path d="M0 0 l13 -13" stroke={INK} strokeWidth="5" strokeLinecap="round" />
+            <path d="M0 0 l13 -13" stroke="#b8bdc2" strokeWidth="2" strokeLinecap="round" />
+            <path d="M10 -22 a7 7 0 1 0 10 10 l-4 -2 l-3 -3 l-1 -4 z" fill="#b8bdc2" stroke={INK} strokeWidth="2" strokeLinejoin="round" />
+          </g>
+        </g>
+      );
+    case "pen":
+      return (
+        <g transform={t} aria-hidden="true">
+          <g className={move ? "fl-write" : undefined}>
+            <path d="M0 0 l16 -16 l4 4 l-16 16 z" fill={HAT} stroke={INK} strokeWidth="2" strokeLinejoin="round" />
+            <path d="M0 0 l-4 8 l8 -4" fill={PAPER} stroke={INK} strokeWidth="1.5" strokeLinejoin="round" />
           </g>
         </g>
       );
@@ -172,7 +182,7 @@ export function Sign({ x, y, s = 1, motion }: { x: number; y: number; s?: number
   );
 }
 
-/** Your desk: a booth with a window and a flag, yellow and waving while something waits for you. */
+/** Your desk: a booth with a window and a hard-hat yellow flag, raised and waving while something waits for you. */
 export function Booth({ x, up, motion }: { x: number; up: boolean; motion: boolean }) {
   return (
     <g aria-hidden="true">
@@ -182,7 +192,7 @@ export function Booth({ x, up, motion }: { x: number; up: boolean; motion: boole
       <path d={`M${x + 92} 48 V10`} stroke={INK} strokeWidth="2" />
       <path
         d={up ? `M${x + 92} 12 h30 l-8 9 l8 9 h-30 Z` : `M${x + 92} 30 h18 l-5 6 l5 6 h-18 Z`}
-        fill={up ? HAT : PAPER}
+        fill={HAT}
         stroke={INK}
         strokeWidth="2"
         strokeLinejoin="round"

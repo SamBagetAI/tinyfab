@@ -297,24 +297,26 @@ The tinyfab ant is the logo and the tab icon. An empty board shows the ant and a
 start, and the live dot becomes a small bobbing ant while a task is being worked or checked (it
 stays still when the system asks for reduced motion).
 
-The home floor (`web/src/floor`) is one conveyor belt with a numbered column per station ("01 PLAN";
-a station with no role is "YOUR DESK") and a last "SHIPPED" column. Every open task is a crate with
-its number, linked to the task, oldest first, at most 3 per station and then one "+N" crate. Each
-station has an ant in a yellow hard hat, holding a tool for its role (planner: clipboard, builder:
-hammer, tester: checklist, reviewer: magnifying glass; any other role: none):
+The home floor (`web/src/floor`) is one conveyor belt with a numbered column per agent station
+("01 PLAN"), then one **YOUR DESK**, then "SHIPPED". Every open task is a crate with its number,
+linked to the task, oldest first, at most 3 per column and then one "+N" crate. Every task that waits
+for you sits at your desk, whatever gate it came from (a brief or plan to approve, a blocked task, a
+task at a station with no agent): the ant there holds up a yellow YOU sign and the booth's hard-hat
+yellow flag goes up and waves (lowered, still yellow, when nothing waits). Each station's ant wears a
+yellow hard hat and holds a tool for its role (planner: clipboard, builder: wrench, tester:
+checklist, reviewer: magnifying glass, writer: pen; any other role: a wrench):
 
 - **Working** (an agent holds a claim there, or checks run): the tool moves and the agent's name sits
   under the belt.
-- **Needs you** (a task there waits for your approval, or is blocked): the ant holds up a yellow YOU
-  sign. At your desk the booth's flag goes up yellow.
 - **Standing by** (only queued tasks): the ant stands still with its tool.
-- **Asleep** (nothing there): the ant sleeps on a crate, two z's fading in turn.
+- **Asleep** (nothing there): the ant sleeps on a crate, z z fading in turn.
 
 The truck at the end carries the shipped count. The belt and its rollers move only while something
 is worked or checked. Each station label shows how many tasks passed there today ("02 BUILD · 4
 today") when `/api/metrics` has it (your desk records approvals, not attempts, so it shows none);
-streaks move to Metrics. On a phone the floor shows the station that needs you (or the busiest one),
-a sleeping ant and the truck, and fits the screen. When `/api/board` fails, or the live stream has
+streaks move to Metrics. On a phone the floor shows the whole line at a readable size and scrolls
+sideways in its own box (the page never does); it opens on your desk when something waits there, at
+the start of the line otherwise. When `/api/board` fails, or the live stream has
 been down for 10 seconds, the belt snaps, the ant looks puzzled, and a RELOAD lever reloads the
 page (it does nothing else). Under reduced motion it is a still frame, and nothing moves while the
 tab is hidden.

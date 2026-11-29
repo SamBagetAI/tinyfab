@@ -2,7 +2,7 @@
    drawing sets while motion is on; the reduced-motion query and a hidden tab stop them as well. */
 .floor { overflow-x: auto; overscroll-behavior-x: contain; }
 .floor svg { display: block; width: 100%; height: auto; }
-.floor .floor-phone { display: none; }
+.floor .floor-line { min-width: var(--min-w); }
 .floor .st { font: 600 11px var(--mono); letter-spacing: 0.14em; fill: var(--ink-2); }
 .floor .st .today { fill: var(--ink-3); letter-spacing: 0.04em; font-weight: 400; }
 .floor .num { font-family: var(--mono); font-weight: 700; fill: var(--ink); }
@@ -27,7 +27,8 @@
 .fl-tick { animation: fl-tick 1.6s ease-in-out infinite; }
 .fl-scan { animation: fl-scan 2.4s ease-in-out infinite; }
 .fl-sign { animation: fl-sign 1.2s ease-in-out infinite; }
-.fl-flag { animation: fl-flag 2.4s steps(1, end) infinite; }
+.fl-flag { transform-box: fill-box; transform-origin: 0% 50%; animation: fl-flag 1.6s ease-in-out infinite; }
+.fl-write { animation: fl-write 0.8s ease-in-out infinite; }
 .fl-z1 { animation: fl-z1 2.4s ease-in-out infinite; }
 .fl-z2 { animation: fl-z2 2.4s ease-in-out infinite; }
 .fl-slide { animation: fl-slide 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
@@ -38,7 +39,8 @@
 @keyframes fl-tick { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(-6deg); } }
 @keyframes fl-scan { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(-6px); } }
 @keyframes fl-sign { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
-@keyframes fl-flag { 0%, 70% { opacity: 1; } 80% { opacity: 0.4; } 90%, 100% { opacity: 1; } }
+@keyframes fl-flag { 0%, 100% { transform: scaleX(1); } 50% { transform: scaleX(0.82); } }
+@keyframes fl-write { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(3px, 1px); } }
 @keyframes fl-z1 { 0%, 100% { opacity: 0.6; } 50% { opacity: 0.15; } }
 @keyframes fl-z2 { 0%, 100% { opacity: 0.15; } 50% { opacity: 0.6; } }
 @keyframes fl-slide { from { transform: translateX(-40px); opacity: 0; } to { transform: none; opacity: 1; } }
@@ -61,10 +63,12 @@
 .lever:active .lever-arm { transform: rotate(60deg); }
 .lever:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
+/* Phone: the whole line at a readable size, scrolled sideways in its own box (never the page). */
 @media (max-width: 720px) {
-  .floor { overflow: hidden; }
-  .floor .floor-desk { display: none; }
-  .floor .floor-phone { display: block; padding: 12px 12px 4px; box-sizing: border-box; }
-  .floor-error { flex-direction: column; align-items: stretch; gap: 8px; padding: 12px; }
+  .floor { scrollbar-width: thin; }
+  .floor .floor-line { width: var(--phone-w); min-width: 0; max-width: none; }
+  .floor .st { font-size: 13px; }
+  .floor .who { font-size: 14px; }
+  .floor-error { flex-direction: column; align-items: stretch; gap: 8px; padding: 12px; overflow: hidden; }
   .floor-error .floor-snap { width: 100%; max-width: none; }
 }
