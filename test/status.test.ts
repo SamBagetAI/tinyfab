@@ -1,11 +1,11 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { Engine } from "../src/engine/engine.js";
 import { loadFactory } from "../src/factory/schema.js";
 import { main, status } from "../src/main.js";
 import { statusText } from "../src/status.js";
-import { openDb, openDbReadOnly, READ_BUSY_TIMEOUT_MS } from "../src/store/db.js";
+import { canOpenImmutable, openDb, openDbReadOnly, READ_BUSY_TIMEOUT_MS } from "../src/store/db.js";
 import { tempProject } from "./helpers.js";
 
 function fileEngine(root: string, now?: () => Date) {
@@ -51,14 +51,59 @@ describe("tinyfab status", () => {
     db.close();
     const dbFile = join(root, ".tinyfab", "tinyfab.db");
     const before = readFileSync(dbFile);
+    const shmBefore = existsSync(`${dbFile}-shm`) ? statSync(`${dbFile}-shm`) : null;
+    expect(existsSync(`${dbFile}-wal`)).toBe(false);
 
     expect(status(root)).toMatch(/^draft\s+role writer\s+working: 1$/m);
 
     expect(readFileSync(dbFile).equals(before)).toBe(true);
+    // No server running: where Node can open the store as immutable, status creates no side files and
+    // touches none. On older Node versions SQLite may add an empty `-wal`; the database stays unchanged.
+    if (canOpenImmutable()) {
+      expect(existsSync(`${dbFile}-wal`)).toBe(false);
+      if (shmBefore) {
+        const shmAfter = statSync(`${dbFile}-shm`);
+        expect(shmAfter.mtimeMs).toBe(shmBefore.mtimeMs);
+        expect(shmAfter.size).toBe(shmBefore.size);
+      } else {
+        expect(existsSync(`${dbFile}-shm`)).toBe(false);
+      }
+    }
     const check = openDb(dbFile);
     const events = check.prepare("SELECT type FROM events ORDER BY id").all() as { type: string }[];
     check.close();
     expect(events.map((e) => e.type)).not.toContain("lease_expired");
+  });
+
+  it("knows which Node versions can open the store as immutable, and the probe creates no files", () => {
+    const [major, minor] = process.versions.node.split(".").map(Number);
+    const supported = major > 22 || (major === 22 && minor >= 15);
+    const cwdBefore = readdirSync(process.cwd()).sort();
+    // The strong promise (no side files) must not be skipped silently where Node supports it.
+    expect(canOpenImmutable()).toBe(supported);
+
+    const root = tempProject();
+    const { db, engine } = fileEngine(root);
+    engine.createTask("x", "first");
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    db.close();
+    const dir = join(root, ".tinyfab");
+    const dirBefore = readdirSync(dir).sort();
+    openDbReadOnly(join(dir, "tinyfab.db")).close();
+
+    expect(readdirSync(process.cwd()).sort()).toEqual(cwdBefore);
+    if (supported) expect(readdirSync(dir).sort()).toEqual(dirBefore);
+  });
+
+  it("sees the latest writes while a server has the store open", () => {
+    const root = tempProject();
+    const { db, engine } = fileEngine(root);
+    engine.createTask("x", "first", "draft");
+    expect(existsSync(join(root, ".tinyfab", "tinyfab.db-wal"))).toBe(true);
+    expect(status(root)).toMatch(/^draft\s+role writer\s+queued: 1$/m);
+    engine.createTask("x", "second", "draft");
+    expect(status(root)).toMatch(/^draft\s+role writer\s+queued: 2$/m);
+    db.close();
   });
 
   it("prints the board through the CLI entry point when there are tasks", async () => {

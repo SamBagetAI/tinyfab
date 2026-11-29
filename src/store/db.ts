@@ -1,5 +1,6 @@
-import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 
 const SCHEMA = `
@@ -107,13 +108,59 @@ export function openDb(path: string): Db {
 /** How long a read waits when the server is writing or checkpointing, instead of failing with SQLITE_BUSY. */
 export const READ_BUSY_TIMEOUT_MS = 2000;
 
-/** Opens an existing store for reading only: no schema changes, no writes. */
+/**
+ * Opens an existing store for reading only: no schema changes, never a change to the database file.
+ * With no server running, and when `canOpenImmutable()` is true, it also creates no files (no `-wal`,
+ * no touched `-shm`). On older Node versions SQLite may create an empty `-wal` and a `-shm` next to it.
+ */
 export function openDbReadOnly(path: string): Db {
-  const db = new DatabaseSync(path, { readOnly: true });
+  // A running server keeps the `-wal` file while it has the store open. Without one, nobody else is
+  // writing, so open the file as immutable: SQLite then creates no `-wal` and touches no `-shm`.
+  const db = (!existsSync(`${path}-wal`) && openImmutable(path)) || new DatabaseSync(path, { readOnly: true });
   // A PRAGMA, not the constructor option, so it works on every Node version with node:sqlite.
   // It changes only this connection, never the file.
   db.exec(`PRAGMA busy_timeout = ${READ_BUSY_TIMEOUT_MS}`);
   return db;
+}
+
+let uriSupport: boolean | undefined;
+
+/**
+ * Whether this Node can open SQLite `file:` URIs, and so open the store as immutable. Node 22.15 and
+ * later can; Node 22.13 and 22.14 take the URI as a plain file name. The probe opens an in-memory
+ * database, so it creates no file anywhere. The answer is cached.
+ */
+export function canOpenImmutable(): boolean {
+  if (uriSupport === undefined) {
+    try {
+      const probe = new DatabaseSync("file::memory:", { readOnly: true });
+      try {
+        // Without URI support the name is a file in the working folder; only an in-memory database has no file.
+        uriSupport = (probe.prepare("PRAGMA database_list").get() as { file: string }).file === "";
+      } finally {
+        probe.close();
+      }
+    } catch {
+      uriSupport = false;
+    }
+  }
+  return uriSupport;
+}
+
+/** Opens the store as an immutable file, or returns null when this Node cannot. */
+function openImmutable(path: string): Db | null {
+  if (!canOpenImmutable()) return null;
+  const url = pathToFileURL(resolve(path));
+  url.searchParams.set("immutable", "1");
+  let db: Db | undefined;
+  try {
+    db = new DatabaseSync(url.href, { readOnly: true });
+    db.prepare("SELECT 1 FROM tasks LIMIT 1").get();
+    return db;
+  } catch {
+    db?.close();
+    return null;
+  }
 }
 
 /** Adds columns introduced after 0.1 to existing databases. */
