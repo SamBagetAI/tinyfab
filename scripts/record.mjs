@@ -4,8 +4,7 @@
  *
  *   npm run record
  *
- * - docs/tour.gif: the board, a task waiting for you with its decision card, the details, back,
- *   then the metrics and the factory.
+ * - docs/tour.gif: the floor, a task waiting for you, back, then the metrics and the factory.
  * - docs/social-preview.png: the 1280×640 card for GitHub (Settings → General → Social preview),
  *   checked to sit inside GitHub's 80px border.
  *
@@ -89,9 +88,6 @@ async function recordTour(browser) {
   await hold(2.5);
   await open(page.getByText("why every gate", { exact: false }).first());
   await hold(3.5);
-  await open(page.getByText("All details", { exact: false }));
-  await page.mouse.wheel(0, 420);
-  await hold(1.5);
   await page.goBack({ waitUntil: "networkidle" });
   await hold(0.8);
   await open(page.getByRole("link", { name: "Metrics" }));

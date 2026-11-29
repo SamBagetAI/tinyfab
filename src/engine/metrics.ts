@@ -139,6 +139,8 @@ export function computeMetrics(db: Db, factory: Factory, now = new Date()) {
   return {
     tasks: { total: tasksTotal, by_state: byState, done },
     throughput: days,
+    shipped_7d: shippedSince(db, new Date(now.getTime() - 7 * 86_400_000)),
+    first_try_pass_rate: firstTryRate(db),
     stations,
     checks,
     failures: { failed_attempts: failedAttempts, tagged: Object.fromEntries(tagged.map((t) => [t.cause, t.n])), untagged: failedAttempts - taggedAttempts },
@@ -298,9 +300,16 @@ function localDay(d: Date): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-function firstTryRate(db: Db, station: string): number | null {
-  // Share of station visits (rounds) whose first attempt passed every check.
-  const rows = db.prepare("SELECT status FROM attempts WHERE station = ? AND n = 1 AND status IN ('passed', 'failed')").all(station) as { status: string }[];
+/** Tasks done since a moment (the last 7 days for "shipped this week"). */
+function shippedSince(db: Db, since: Date): number {
+  return (db.prepare("SELECT COUNT(*) AS n FROM events WHERE type = 'task_done' AND at >= ?").get(since.toISOString()) as { n: number }).n;
+}
+
+/** Share of station visits (rounds) whose first attempt passed every check; all stations when none is given. */
+function firstTryRate(db: Db, station?: string): number | null {
+  const where = station === undefined ? "" : "station = ? AND ";
+  const args = station === undefined ? [] : [station];
+  const rows = db.prepare(`SELECT status FROM attempts WHERE ${where}n = 1 AND status IN ('passed', 'failed')`).all(...args) as { status: string }[];
   if (!rows.length) return null;
   return round(rows.filter((r) => r.status === "passed").length / rows.length, 2);
 }

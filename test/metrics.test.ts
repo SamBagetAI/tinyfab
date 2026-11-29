@@ -20,8 +20,31 @@ function store() {
   };
   const metrics = (now = new Date("2026-11-29T11:30:00.000Z")) => computeMetrics(db, factory, now);
   const who = (m: ReturnType<typeof metrics>, name: string) => m.agents.find((a) => a.name === name);
-  return { agent, attempt, metrics, who };
+  const done = (at: string) => db.prepare("INSERT INTO events (task_id, type, actor, at) VALUES (1, 'task_done', 'system', ?)").run(at);
+  return { agent, attempt, metrics, who, done };
 }
+
+describe("metrics: the three numbers of the Metrics page", () => {
+  it("counts tasks shipped in the last 7 days and the first-try rate over all stations", () => {
+    const s = store();
+    s.agent("a1", "writer-1");
+    s.done("2026-11-28T09:00:00.000Z");
+    s.done("2026-11-22T12:00:00.000Z");
+    s.done("2026-11-22T11:00:00.000Z"); // 7 days and 30 minutes ago: not this week
+    s.attempt("a1", "passed", 1, undefined, "draft");
+    s.attempt("a1", "failed", 1, undefined, "approve");
+    s.attempt("a1", "passed", 2, undefined, "approve"); // a retry: not a first try
+    s.attempt("a1", "passed", 1, undefined, "brief");
+    s.attempt("a1", "working", 1);
+    const m = s.metrics();
+    expect(m.shipped_7d).toBe(2);
+    expect(m.first_try_pass_rate).toBe(0.67);
+  });
+
+  it("has no first-try rate before anything was judged", () => {
+    expect(store().metrics().first_try_pass_rate).toBeNull();
+  });
+});
 
 describe("metrics: the floor's game stats", () => {
   it("counts shipped work per agent name, across sessions with the same name", () => {

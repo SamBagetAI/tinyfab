@@ -307,15 +307,12 @@ Cost comes in two kinds, kept apart. Reported cost is what an agent sends in `ta
 
 Served on `http://127.0.0.1:<port>`, live updates over Server-Sent Events. No write actions.
 
-- **Board**: stations as columns, tasks as cards (state, agent, attempts, time at station). Blocked and awaiting-approval tasks stand out.
-- **Task**: timeline of events, each attempt with outputs and evidence, each check with result and comments, approvals with actor and time, cost per attempt.
-- **Factory**: the station graph rendered from `factory.yaml`, with the current version and change history.
-- **Metrics**:
-  - throughput (tasks done per day), time per station, queue size per station
-  - pass rate per check, attempts per task
-  - failures by root cause (spec / harness / agent / other)
-  - human touchpoints per task
-  - cost per task, station, role and agent, measured and reported; what retries cost (attempts after the first at a station) and what judge checks cost
+- **Floor** (home): the animated factory floor, then the tasks grouped as Needs you, Working and Waiting, each with its track and status in words.
+- **Task**: the decision first, then the timeline of events, each attempt with outputs and evidence, each check with result and comments, approvals with actor and time, cost per attempt.
+- **Factory**: one card per station from `factory.yaml` (role, outputs, checks, what happens on a fail), human steps as "Your desk", with the current version and change history.
+- **Metrics**: shipped in the last 7 days, first-try pass rate and measured cost as three numbers, a first-try bar per station, then agents, cost by role and what retries cost. `/api/metrics` also has throughput, time per station, pass rate per check, failures by root cause (spec / harness / agent / other), human touchpoints, and cost per task, station, role and agent, measured and reported, with what judge checks cost.
+
+Light only. Every page works at 375 px.
 
 ## 9. CLI
 

@@ -3,9 +3,6 @@
   --fl-ink: #141414; --fl-floor: var(--paper-2); --fl-belt: #e4dfd2; --fl-dash: #b9b2a2;
   --fl-body: #5b3a29; --fl-head: #6d4633; --fl-stripe: #7a5240; --fl-paper: #fbfaf6; --fl-card: #e9d6a6; --fl-tape: #c9a65a;
 }
-@media (prefers-color-scheme: dark) {
-  .floor { --fl-ink: #d9d2c3; --fl-belt: #34312b; --fl-dash: #57524a; --fl-paper: #f0efec; }
-}
 .floor-svg { display: block; }
 .fl-ink { stroke: var(--fl-ink); fill: none; }
 .fl-body { fill: var(--fl-body); }
