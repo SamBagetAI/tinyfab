@@ -5,7 +5,7 @@ import { Engine } from "../src/engine/engine.js";
 import { loadFactory } from "../src/factory/schema.js";
 import { main, status } from "../src/main.js";
 import { statusText } from "../src/status.js";
-import { openDb } from "../src/store/db.js";
+import { openDb, openDbReadOnly, READ_BUSY_TIMEOUT_MS } from "../src/store/db.js";
 import { tempProject } from "./helpers.js";
 
 function fileEngine(root: string, now?: () => Date) {
@@ -59,5 +59,34 @@ describe("tinyfab status", () => {
     const events = check.prepare("SELECT type FROM events ORDER BY id").all() as { type: string }[];
     check.close();
     expect(events.map((e) => e.type)).not.toContain("lease_expired");
+  });
+
+  it("prints the board through the CLI entry point when there are tasks", async () => {
+    const root = tempProject();
+    const { db, engine } = fileEngine(root);
+    engine.createTask("x", "first", "draft");
+    engine.createTask("x", "second", "draft");
+    engine.createTask("x", "third");
+    db.close();
+
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const code = await main(["status", "--dir", root]);
+    const out = log.mock.calls.map((c) => c.join(" ")).join("\n");
+    log.mockRestore();
+    expect(code).toBe(0);
+    expect(out).toMatch(/^brief\s+human\s+awaiting_approval: 1$/m);
+    expect(out).toMatch(/^draft\s+role writer\s+queued: 2$/m);
+    expect(out).toMatch(/^approve\s+human\s+empty$/m);
+  });
+
+  it("waits briefly on a busy database instead of failing at once", () => {
+    const root = tempProject();
+    const { db } = fileEngine(root);
+    db.close();
+    const ro = openDbReadOnly(join(root, ".tinyfab", "tinyfab.db"));
+    const row = ro.prepare("PRAGMA busy_timeout").get() as Record<string, number>;
+    ro.close();
+    expect(Object.values(row)[0]).toBe(READ_BUSY_TIMEOUT_MS);
+    expect(READ_BUSY_TIMEOUT_MS).toBe(2000);
   });
 });
