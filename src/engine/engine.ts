@@ -264,7 +264,7 @@ export class Engine {
     const attempts = this.db.prepare("SELECT * FROM attempts WHERE task_id = ? ORDER BY id").all(taskId) as Record<string, unknown>[];
     const checks = this.db
       .prepare(
-        "SELECT c.id, c.attempt_id, c.name, c.type, c.status, c.score, c.output, c.run_by, c.role, c.idx, c.started_at, c.ended_at FROM checks c JOIN attempts a ON a.id = c.attempt_id WHERE a.task_id = ? ORDER BY c.id",
+        "SELECT c.id, c.attempt_id, c.name, c.type, c.status, c.score, c.output, c.run_by, c.role, c.idx, c.started_at, c.ended_at, c.measured_usd, c.measured_note FROM checks c JOIN attempts a ON a.id = c.attempt_id WHERE a.task_id = ? ORDER BY c.id",
       )
       .all(taskId) as Record<string, unknown>[];
     const approvals = this.db.prepare("SELECT * FROM approvals WHERE task_id = ? ORDER BY id").all(taskId);
@@ -438,7 +438,7 @@ export class Engine {
     const check = station.checks[row.idx];
     if (!check || check.type !== "judge") throw new EngineError(`Check ${row.id} no longer matches the factory definition`);
     const lease = this.leaseUntil(station);
-    this.db.prepare("UPDATE checks SET status = 'claimed', run_by = ?, lease_until = ? WHERE id = ?").run(agent.id, lease, row.id);
+    this.db.prepare("UPDATE checks SET status = 'claimed', run_by = ?, lease_until = ?, claimed_at = ? WHERE id = ?").run(agent.id, lease, this.ts(), row.id);
     this.event(row.task_id, "check_claimed", `agent:${agent.name}`, { check: row.name, check_id: row.id, attempt_id: row.attempt_id });
 
     const index: Record<string, string> = row.outputs_index_json ? JSON.parse(row.outputs_index_json) : {};
@@ -484,6 +484,7 @@ export class Engine {
       .prepare("UPDATE checks SET status = ?, score = ?, output = ?, ended_at = ?, lease_until = NULL WHERE id = ?")
       .run(status, score, comments, this.ts(), checkId);
     this.event(row.task_id, `check_${status}`, `agent:${agent.name}`, { check: row.name, type: "judge", score, rule: check.pass, check_id: checkId });
+    this.measureCheckCost(row.task_id, checkId, agent.id);
 
     if (!passed) {
       this.failAttempt(row.task_id, row.attempt_id, station, `Check "${row.name}" failed on attempt ${row.n} (score ${score}, needs ${check.pass}):\n${comments}`);
@@ -611,11 +612,37 @@ export class Engine {
       .prepare("SELECT a.started_at, a.ended_at, ag.client_session FROM attempts a JOIN agents ag ON ag.id = a.agent_id WHERE a.id = ?")
       .get(attemptId) as { started_at: string; ended_at: string; client_session: string | null } | undefined;
     if (!row?.client_session) return;
+    this.recordMeasured(taskId, agentId, "attempts", attemptId, { attempt_id: attemptId }, row.client_session, row.started_at, row.ended_at);
+  }
+
+  /**
+   * Measures a judge check's cost from the reviewer's own Claude Code transcript, for the window from
+   * check_claim to check_report. Only for reviewers that passed their session id. Stores numbers only.
+   */
+  private measureCheckCost(taskId: number, checkId: number, agentId: string) {
+    const row = this.db
+      .prepare("SELECT c.claimed_at, c.ended_at, ag.client_session FROM checks c JOIN agents ag ON ag.id = c.run_by WHERE c.id = ?")
+      .get(checkId) as { claimed_at: string | null; ended_at: string; client_session: string | null } | undefined;
+    if (!row?.client_session || !row.claimed_at) return;
+    this.recordMeasured(taskId, agentId, "checks", checkId, { check_id: checkId }, row.client_session, row.claimed_at, row.ended_at);
+  }
+
+  /** Reads one session's usage for a window, prices it, and stores it on an attempt or a check, with its event. */
+  private recordMeasured(
+    taskId: number,
+    agentId: string,
+    table: "attempts" | "checks",
+    id: number,
+    ref: { attempt_id: number } | { check_id: number },
+    session: string,
+    from: string,
+    to: string,
+  ) {
     const actor = this.actorOf(agentId);
-    const usage = readSessionUsage(row.client_session, new Date(row.started_at), new Date(row.ended_at), this.claudeDir ?? defaultClaudeDir());
+    const usage = readSessionUsage(session, new Date(from), new Date(to), this.claudeDir ?? defaultClaudeDir());
     if (!usage.ok) {
-      this.db.prepare("UPDATE attempts SET measured_note = ? WHERE id = ?").run(usage.reason, attemptId);
-      this.event(taskId, "cost_not_measured", actor, { attempt_id: attemptId, reason: usage.reason });
+      this.db.prepare(`UPDATE ${table} SET measured_note = ? WHERE id = ?`).run(usage.reason, id);
+      this.event(taskId, "cost_not_measured", actor, { ...ref, reason: usage.reason });
       return;
     }
     const tokens = Object.fromEntries(
@@ -624,18 +651,22 @@ export class Engine {
     const priced = priceUsage(usage.models);
     const notes: string[] = [];
     if (priced.unpriced.length) notes.push(`no price for model ${priced.unpriced.join(", ")}`);
-    // Another attempt from the same session whose window overlaps this one: tokens may count twice.
+    // Another attempt or judge check from the same session whose window overlaps this one: tokens may count twice.
+    const selfAttempt = table === "attempts" ? id : -1;
+    const selfCheck = table === "checks" ? id : -1;
     const overlap = this.db
       .prepare(
-        `SELECT COUNT(*) AS n FROM attempts a JOIN agents ag ON ag.id = a.agent_id
-         WHERE ag.client_session = ? AND a.id != ? AND a.started_at <= ? AND COALESCE(a.ended_at, ?) >= ?`,
+        `SELECT (SELECT COUNT(*) FROM attempts a JOIN agents ag ON ag.id = a.agent_id
+                 WHERE ag.client_session = ? AND a.id != ? AND a.started_at <= ? AND COALESCE(a.ended_at, ?) >= ?)
+              + (SELECT COUNT(*) FROM checks c JOIN agents ag ON ag.id = c.run_by
+                 WHERE ag.client_session = ? AND c.id != ? AND c.claimed_at IS NOT NULL AND c.claimed_at <= ? AND COALESCE(c.ended_at, ?) >= ?) AS n`,
       )
-      .get(row.client_session, attemptId, row.ended_at, row.ended_at, row.started_at) as { n: number };
+      .get(session, selfAttempt, to, to, from, session, selfCheck, to, to, from) as { n: number };
     if (overlap.n) notes.push("another claim from the same session overlapped this one, so some tokens may be counted twice");
     const usd = priced.usd == null ? null : Math.round(priced.usd * 1_000_000) / 1_000_000;
     this.db
-      .prepare("UPDATE attempts SET measured_usd = ?, measured_tokens_json = ?, measured_note = ? WHERE id = ?")
-      .run(usd, JSON.stringify(tokens), notes.length ? notes.join("; ") : null, attemptId);
+      .prepare(`UPDATE ${table} SET measured_usd = ?, measured_tokens_json = ?, measured_note = ? WHERE id = ?`)
+      .run(usd, JSON.stringify(tokens), notes.length ? notes.join("; ") : null, id);
     const totals = { input: 0, output: 0, cache_read: 0, cache_write: 0 };
     for (const t of Object.values(tokens)) {
       totals.input += t.input;
@@ -643,7 +674,7 @@ export class Engine {
       totals.cache_read += t.cache_read;
       totals.cache_write += t.cache_write;
     }
-    this.event(taskId, "cost_measured", actor, { attempt_id: attemptId, usd, tokens: totals, messages: usage.messages });
+    this.event(taskId, "cost_measured", actor, { ...ref, usd, tokens: totals, messages: usage.messages });
   }
 
   private failAttempt(taskId: number, attemptId: number, station: Station, feedback: string) {

@@ -294,14 +294,14 @@ Outputs are stored as plain files, SQLite keeps only the index:
 ```
 
 The `.tinyfab/` folder is readable, diffable and easy to review. Users choose whether to commit it (default `.gitignore` entry: `tinyfab.db` only).
-- `checks` (id, attempt_id, name, type, status, score, output, run_by, started_at, ended_at)
+- `checks` (id, attempt_id, name, type, status, score, output, run_by, started_at, claimed_at, ended_at, measured_usd, measured_tokens_json, measured_note)
 - `approvals` (id, task_id, station, decision, note, actor, via_agent_id, at)
 - `failures` (id, attempt_id, check_id, cause, note)
 - `agents` (id, name, roles_json, connected_at, last_seen, client_session: the Claude Code session id, never returned)
 - `events` (id, at, task_id, type, actor, payload_json) : append-only, the source of truth for UI and metrics
 - `factory_versions` (id, at, hash, content, reason)
 
-Cost comes in two kinds, kept apart. Reported cost is what an agent sends in `task_submit`. Measured cost is read by tinyfab from the agent's own Claude Code transcript when it opts in (`claude_session_id`), for the window from claim to submit, priced per model from a hand-kept table, and recorded with a `cost_measured` (or `cost_not_measured`) event. The UI labels each.
+Cost comes in two kinds, kept apart. Reported cost is what an agent sends in `task_submit`. Measured cost is read by tinyfab from the agent's own Claude Code transcript when it opts in (`claude_session_id`), for the window from claim to submit, priced per model from a hand-kept table, and recorded with a `cost_measured` (or `cost_not_measured`) event. A judge check is measured the same way from the reviewer's own session, for the window from `check_claim` to `check_report`, and recorded on the check. The UI labels each.
 
 ## 8. UI (read-only)
 
@@ -315,7 +315,7 @@ Served on `http://127.0.0.1:<port>`, live updates over Server-Sent Events. No wr
   - pass rate per check, attempts per task
   - failures by root cause (spec / harness / agent / other)
   - human touchpoints per task
-  - measured and reported cost per task, per station, per agent
+  - cost per task, station, role and agent, measured and reported; what retries cost (attempts after the first at a station) and what judge checks cost
 
 ## 9. CLI
 
