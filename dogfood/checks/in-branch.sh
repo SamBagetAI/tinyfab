@@ -21,6 +21,11 @@ cleanup() { git -C "$top" worktree remove --force "$tmp" >/dev/null 2>&1 || rm -
 trap cleanup EXIT
 
 git -C "$top" worktree add --detach --quiet "$tmp" "refs/heads/$branch"
-if [ -d "$top/node_modules" ] && [ ! -e "$tmp/node_modules" ]; then ln -s "$top/node_modules" "$tmp/node_modules"; fi
+# Reuse this folder's node_modules when the branch has the same dependencies; install them when it changed them.
+if ! git -C "$top" diff --quiet HEAD "refs/heads/$branch" -- package.json package-lock.json 2>/dev/null && [ -f "$tmp/package-lock.json" ]; then
+  (cd "$tmp" && npm ci --silent --no-audit --no-fund) || { echo "npm ci failed in the checkout of $branch."; exit 1; }
+elif [ -d "$top/node_modules" ] && [ ! -e "$tmp/node_modules" ]; then
+  ln -s "$top/node_modules" "$tmp/node_modules"
+fi
 cd "$tmp"
 "$@"
