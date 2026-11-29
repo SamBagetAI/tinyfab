@@ -84,7 +84,7 @@ describe("tinyfab status", () => {
 
     const root = tempProject();
     const { db, engine } = fileEngine(root);
-    engine.createTask("x", "first", "draft");
+    engine.createTask("x", "first");
     db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
     db.close();
     const dir = join(root, ".tinyfab");
