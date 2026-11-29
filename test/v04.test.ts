@@ -217,7 +217,11 @@ describe("diff.sh", () => {
 describe("ci.sh: CI must pass on the pushed commit", () => {
   const sh = (cmd: string) => execFileSync("sh", ["-c", cmd], { encoding: "utf8" }).trim();
 
-  /** A repo with a bare origin, a pushed branch and a bin folder holding git, node and (optionally) a fake gh. */
+  /**
+   * A repo with a bare origin and a pushed branch. The bin folder on PATH holds git, node and a
+   * signed-out `gh`, like the GitHub CLI preinstalled on CI runners, so the tests never depend on
+   * what this machine has installed: ci.sh runs the gh named in TINYFAB_CI_GH instead.
+   */
   function setup() {
     const base = mkdtempSync(join(tmpdir(), "tinyfab-ci-"));
     const origin = join(base, "origin.git");
@@ -238,9 +242,14 @@ describe("ci.sh: CI must pass on the pushed commit", () => {
     const branchFile = join(base, "branch.txt");
     writeFileSync(branchFile, "feature\n");
     const runsFile = join(base, "runs.json");
+    writeFileSync(join(bin, "gh"), "#!/bin/sh\necho 'You are not logged into any GitHub hosts.' >&2\nexit 1\n");
+    chmodSync(join(bin, "gh"), 0o755);
+    const ghPath = join(base, "fake-gh");
+    let gh = join(base, "no-gh");
     const fakeGh = () => {
+      gh = ghPath;
       writeFileSync(
-        join(bin, "gh"),
+        ghPath,
         `#!/bin/sh
 case "$1 $2" in
   "auth status") exit "\${FAKE_GH_AUTH:-0}" ;;
@@ -249,13 +258,13 @@ case "$1 $2" in
 esac
 `,
       );
-      chmodSync(join(bin, "gh"), 0o755);
+      chmodSync(ghPath, 0o755);
     };
     const run = (runs: object[] | null, env: Record<string, string> = {}) => {
       if (runs) writeFileSync(runsFile, JSON.stringify(runs));
       return spawnSync("sh", [join(TEMPLATES, "dev/checks/ci.sh")], {
         cwd: repo,
-        env: { PATH: `${bin}:/usr/bin:/bin`, HOME: base, TINYFAB_UPSTREAM_BUILD_BRANCH: branchFile, TINYFAB_CI_INTERVAL_S: "1", TINYFAB_CI_TIMEOUT_S: "1", ...env },
+        env: { PATH: `${bin}:/usr/bin:/bin`, HOME: base, TINYFAB_UPSTREAM_BUILD_BRANCH: branchFile, TINYFAB_CI_INTERVAL_S: "1", TINYFAB_CI_TIMEOUT_S: "1", TINYFAB_CI_GH: gh, ...env },
         encoding: "utf8",
       });
     };

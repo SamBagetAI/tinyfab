@@ -5,7 +5,10 @@
 # local one. Needs `gh` signed in (gh auth login).
 # Usage (in factory.yaml, at a station after build): run: "sh checks/ci.sh", timeout_s: 1200
 # TINYFAB_CI_TIMEOUT_S (default 1100) and TINYFAB_CI_INTERVAL_S (default 20) tune the wait.
+# TINYFAB_CI_GH names the GitHub CLI to run (default: gh on PATH).
 set -eu
+
+gh="${TINYFAB_CI_GH:-gh}"
 
 file="${TINYFAB_UPSTREAM_BUILD_BRANCH:-${TINYFAB_OUTPUT_BRANCH:-}}"
 if [ -z "$file" ] || [ ! -f "$file" ]; then echo "No branch output from the build station."; exit 2; fi
@@ -29,11 +32,11 @@ if [ "$remote" != "$sha" ]; then
   exit 1
 fi
 
-if ! command -v gh >/dev/null 2>&1; then
+if ! command -v "$gh" >/dev/null 2>&1; then
   echo "The GitHub CLI (gh) is not installed, so CI results cannot be read. Install it and run gh auth login."
   exit 2
 fi
-if ! gh auth status >/dev/null 2>&1; then
+if ! "$gh" auth status >/dev/null 2>&1; then
   echo "The GitHub CLI (gh) is not signed in. Run gh auth login."
   exit 2
 fi
@@ -45,7 +48,7 @@ start=$(date +%s)
 
 # Prints one line per run on this commit: status, conclusion, id, url.
 runs() {
-  gh run list --branch "$branch" --commit "$sha" --limit 50 --json headSha,status,conclusion,databaseId,url |
+  "$gh" run list --branch "$branch" --commit "$sha" --limit 50 --json headSha,status,conclusion,databaseId,url |
     node -e '
       let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
         for (const r of JSON.parse(s || "[]")) if (r.headSha === process.argv[1])
@@ -81,6 +84,6 @@ esc=$(printf '\033')
 printf '%s\n' "$failed" | while read -r _ _ id _; do
   echo
   echo "Failed steps of run $id (last 60 lines):"
-  gh run view "$id" --log-failed 2>&1 | sed "s/$esc\[[0-9;]*m//g" | tail -n 60 || true
+  "$gh" run view "$id" --log-failed 2>&1 | sed "s/$esc\[[0-9;]*m//g" | tail -n 60 || true
 done
 exit 1
