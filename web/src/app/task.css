@@ -1,0 +1,89 @@
+/* The task page (design mock v3, "A task waiting for you"): the decision first, the rest closed. */
+
+.dec { padding: 40px 24px 32px; max-width: 784px; }
+.dec-top { display: flex; align-items: center; gap: 10px; margin: 0; min-height: 22px; }
+.dec .tag { font: 700 11px/1 var(--mono); letter-spacing: 0.12em; background: var(--hat); color: #141414; padding: 5px 8px; }
+.dec .meta { font: 400 12px var(--mono); color: var(--ink-3); }
+.dec h1 { font-weight: 800; font-size: 32px; line-height: 1.15; letter-spacing: -0.02em; margin: 16px 0 24px; overflow-wrap: anywhere; }
+
+.facts { margin: 0; }
+.fact { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 16px; padding: 12px 0; border-top: 1px solid var(--rule); }
+.fact:last-child { border-bottom: 1px solid var(--rule); }
+.facts.work { margin-top: 20px; }
+.facts.work dt { font: 600 11px/1.6 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-2); }
+.fact dt { font-size: 13px; color: var(--ink-3); padding-top: 1px; }
+.fact dd { margin: 0; min-width: 0; }
+.pre { white-space: pre-line; overflow-wrap: anywhere; margin: 0; }
+
+.inline-toggle {
+  display: inline-flex; align-items: center; min-height: 32px; padding: 0 8px; margin-left: -8px;
+  font: 500 12px var(--mono); color: var(--ink-2); background: none; border: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px;
+}
+.fact .inline-toggle { display: flex; margin-top: 2px; }
+.inline-toggle:hover { color: var(--ink); background: var(--hover); }
+
+.cmd { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 28px; background: var(--ink); color: var(--paper); padding: 12px 12px 12px 18px; }
+.cmd code { font: 600 16px var(--mono); overflow-wrap: anywhere; user-select: all; }
+.cmd button {
+  flex: none; min-width: 84px; min-height: 36px; padding: 0 12px; border: 0; cursor: pointer;
+  font: 700 11px var(--mono); letter-spacing: 0.1em; background: var(--hat); color: #141414;
+}
+.cmd button:hover { filter: brightness(1.06); }
+.cmd button:active { filter: brightness(0.94); }
+.cmd button:focus-visible { outline: 2px solid var(--hat); outline-offset: 2px; }
+.hint { font-size: 13px; color: var(--ink-3); margin: 10px 0 0; }
+
+/* "Plan, brief and history": one closed row, each part inside closed with a one-line summary. */
+.more { border-top: 1px solid var(--rule); }
+.more-toggle, .part-toggle {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 0 24px;
+  font: 500 14px var(--ui); color: var(--ink-2); background: none; border: 0; cursor: pointer; text-align: left;
+}
+.more-toggle:hover, .part-toggle:hover { color: var(--ink); background: var(--hover); }
+.more-toggle .caret, .part-toggle .caret { flex: none; width: 0; height: 0; border-top: 4px solid transparent; border-bottom: 4px solid transparent; border-left: 6px solid currentColor; transition: transform 0.15s; }
+.more-toggle[data-state="open"] .caret, .part-toggle[data-state="open"] .caret { transform: rotate(90deg); }
+.more-body { max-width: 784px; padding: 0 0 24px; }
+.part { border-top: 1px solid var(--rule); margin: 0 24px; }
+.part-toggle { padding: 0 8px; min-height: 44px; gap: 10px; }
+.part-title { font-weight: 700; color: var(--ink); flex: none; }
+.part-summary { font: 400 12px var(--mono); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.part-body { padding: 4px 8px 16px 24px; font-size: 14px; }
+.part.nested { margin: 4px 0 0; border-top: 0; }
+.part.nested .part-toggle { min-height: 36px; padding: 0; font-size: 13px; }
+.part.nested .part-title { font: 600 12px var(--mono); }
+.part.nested .part-body { padding: 4px 0 8px 16px; }
+
+.entry { padding: 8px 0; border-top: 1px solid var(--rule); }
+.entry:first-child { border-top: 0; }
+.entry-line { margin: 0; font: 500 12px/1.6 var(--mono); overflow-wrap: anywhere; }
+.entry-line.bad { font-weight: 700; }
+.quiet { margin: 4px 0 0; font: 400 12px/1.5 var(--mono); color: var(--ink-3); overflow-wrap: anywhere; }
+.block { padding: 8px 0; }
+.block .label { margin: 0 0 6px; }
+
+.log { margin-top: 6px; }
+.log pre {
+  margin: 4px 0 0; padding: 10px 12px; background: var(--paper-2); border: 1px solid var(--rule);
+  font: 400 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 480px; overflow: auto;
+}
+
+.link-row { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; gap: 12px; align-items: center; min-height: 40px; padding: 0 8px; margin: 0 -8px; text-decoration: none; }
+.link-row:hover { background: var(--hover); }
+.link-row .id { font: 600 12px var(--mono); }
+.link-row .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.link-row .quiet { margin: 0; }
+
+/* Phone (mock phone frame): smaller headline, facts stacked, a full-width command with a 44px button. */
+@media (max-width: 720px) {
+  .dec { padding: 28px 16px 24px; }
+  .dec h1 { font-size: 24px; margin: 14px 0 18px; }
+  .fact { grid-template-columns: 1fr; gap: 2px; padding: 10px 0; }
+  .cmd { padding: 6px 6px 6px 14px; margin-top: 22px; }
+  .cmd code { font-size: 15px; }
+  .cmd button { min-height: 44px; min-width: 88px; }
+  .more-toggle { padding: 0 16px; }
+  .part { margin: 0 16px; }
+  .part-body { padding-left: 8px; padding-right: 0; }
+  .link-row { grid-template-columns: 64px minmax(0, 1fr); }
+  .link-row .quiet { display: none; }
+}
