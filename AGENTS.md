@@ -25,8 +25,9 @@
 - `src/http.ts`: the local server (`/mcp`, the read-only `/api`, the `/api/stream` events, the UI).
 - `src/main.ts`: the CLI. `src/status.ts`: the status text shared by the CLI and `/status.txt`.
 - `web/`: the read-only UI (React, shadcn/ui, Tailwind), built by `npm run build` into `dist/ui`.
-  `web/src/lib/board.ts` is the home list model. `ui/`: the classic UI (plain HTML, CSS and JS),
-  served at `/classic/` until its pages move to `web/`.
+  `web/src/lib/` holds the page models (`board.ts`, `metrics.ts`, `factory.ts`) and the hash routes
+  (`route.ts`); the floor is in `web/src/floor/`. `ui/`: the classic UI (plain HTML, CSS and JS),
+  still served at `/classic/` but no longer linked from the React UI.
 - `templates/`: starter factories for `tinyfab init` (content, dev, blank).
 - `dogfood/`: the factory this repo runs on itself (the dev template).
 - `test/`: vitest. `test/mcp.test.ts` runs real MCP clients end to end.

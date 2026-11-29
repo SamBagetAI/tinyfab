@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -161,10 +161,16 @@ describe("read-only UI server", () => {
     expect((await fetch(`http://127.0.0.1:${running.port}/assets/index-abc.js`, { method: "POST" })).status).toBe(405);
     expect((await fetch(`http://127.0.0.1:${running.port}/classic/`, { method: "POST" })).status).toBe(405);
 
-    // The classic UI is still there until task 29.
+    // The classic UI is still served until its files are removed.
     const classic = await get("/classic");
     expect(classic.url).toMatch(/\/classic\/$/);
     expect(await classic.text()).toContain('<script src="/app.js">');
+  });
+
+  it("links to no classic page from the React UI", () => {
+    const sources = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? sources(join(dir, e.name)) : [join(dir, e.name)]));
+    for (const file of [...sources("web/src"), "web/index.html"]) expect(readFileSync(file, "utf8"), file).not.toContain("/classic");
   });
 
   it("says how to build the UI when it is missing", async () => {

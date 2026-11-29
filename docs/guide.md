@@ -271,8 +271,7 @@ number, a one-line title (the brief's first sentence; "Found while working on ta
 small "from #N"), a track with one cell per station plus "shipped" (filled behind, tall at the
 current station: yellow when it needs you, outlined when queued) and the status in words ("approve
 the plan", "building · builder-n", "queued for test"). Done tasks are one "N shipped" line that opens
-on the last 5. On a phone the track hides and the status is one word. **Factory**: a live factory
-floor, then the stations, checks, roles and versions.
+on the last 5. On a phone the track hides and the status is one word.
 
 **Task** (`#/task/N`, opened from a row or a box on the floor) leads with the decision. A task that
 waits for you has a yellow NEEDS YOU tag, the agent's Recommendation as the headline, three short
@@ -287,15 +286,29 @@ its state in words and its checks, with no tag and no command. Everything else s
 attempts (one line each with cost), checks, approvals and notes, and linked tasks, each closed with a
 one-line summary. Long text shows its first lines and "show all"; a log shows its last 12 lines,
 repeated lines grouped as "×3", and "show all" for the rest. The page refreshes on live events.
-**Metrics**: time per station, first-try pass rate, check pass rates, failures by root cause, human
-touchpoints, and cost by station, agent, role, task, retries and judge checks, measured and reported
-kept apart (see [Cost](#cost)).
 
-The home page is the new UI (React and shadcn/ui, in `web/`): Schibsted Grotesk for words and
-JetBrains Mono for numbers, ids and labels, both shipped in the package (nothing loads from the
-internet), square corners, hairline rules, and safety yellow only for what needs you. It follows the
-system's light or dark mode and stops moving under reduced motion. Metrics and Factory are
-still the classic UI, at `/classic/`, until they move over.
+**Metrics** leads with three numbers: tasks shipped in the last 7 days, the share of station visits
+whose first attempt passed, and the measured cost (or the reported cost, labelled so, when nothing
+was measured). Below them, one bar per agent station for its first-try pass rate. A closed **More**
+holds the agents (active ones only; "show N retired" adds agents not seen for 24 hours, each with
+its shipped count and first-try streak), cost by role and what retries cost; an empty table is not
+shown. `/api/metrics` still has everything else (time per station, checks, failures by root cause,
+cost by task and judge checks), measured and reported kept apart (see [Cost](#cost)).
+
+**Factory** shows how the line is built: one card per station, in order, with its role's ant, its
+outputs and checks ("by tinyfab" for an output a check writes, like the diff; "command"; the judge's
+role and pass rule; "hidden" for a holdout, never its files) and what happens on a fail ("fails 4
+times: back to plan"). Human steps are **Your desk**, tinted yellow, and the line ends at
+**Shipped**. Under the cards: the factory.yaml version and when it changed, the number of roles,
+and what tinyfab never does. The versions open from a closed row.
+
+The UI is React and shadcn/ui, in `web/`, with hash routes (`#/`, `#/metrics`, `#/factory`,
+`#/task/<id>`): Schibsted Grotesk for words and JetBrains Mono for numbers, ids and labels, both
+shipped in the package (nothing loads from the internet), square corners, hairline rules, and safety
+yellow only for what needs you. It is light only (paper and ink, whatever the system's color scheme)
+and stops moving under reduced motion. On a phone, tables become stacked rows, station cards stack,
+and every link and button is at least 44 px tall. The classic UI is still served at `/classic/`, but
+nothing links to it any more.
 
 The tinyfab ant is the logo and the tab icon. An empty board shows the ant and a line on how to
 start, and the live dot becomes a small bobbing ant while a task is being worked or checked (it
