@@ -1,0 +1,597 @@
+import { randomBytes } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { join, relative } from "node:path";
+import type { Db } from "../store/db.js";
+import { type Factory, type Station, looksLikePath } from "../factory/schema.js";
+import { runCommand } from "./checks.js";
+
+export type TaskState =
+  | "queued"
+  | "working"
+  | "checking"
+  | "awaiting_approval"
+  | "blocked"
+  | "done"
+  | "cancelled";
+
+export const FAILURE_CAUSES = ["spec", "harness", "agent", "other"] as const;
+export type FailureCause = (typeof FAILURE_CAUSES)[number];
+
+export interface TaskRow {
+  id: number;
+  brief: string;
+  station: string;
+  state: TaskState;
+  priority: number;
+  station_attempts: number;
+  claimed_by: string | null;
+  lease_until: string | null;
+  feedback: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentRow {
+  id: string;
+  name: string;
+  roles: string[];
+}
+
+export interface Evidence {
+  kind: string;
+  value: string;
+  note?: string;
+}
+
+export interface Cost {
+  usd?: number;
+  tokens_in?: number;
+  tokens_out?: number;
+}
+
+export class EngineError extends Error {}
+
+const DONE = "done";
+const DEFAULT_LEASE_MIN = 30;
+
+export interface EngineOptions {
+  root: string;
+  factory: Factory;
+  db: Db;
+  /** Where outputs are written. Default: <root>/.tinyfab */
+  dataDir?: string;
+  now?: () => Date;
+}
+
+/**
+ * The factory engine: tasks move between stations; every change is an event.
+ * It never runs agents and never acts outside the project folder.
+ */
+export class Engine {
+  readonly root: string;
+  readonly dataDir: string;
+  private factory: Factory;
+  private db: Db;
+  private now: () => Date;
+  private listeners = new Set<(e: { id: number; type: string; task_id: number | null }) => void>();
+
+  constructor(opts: EngineOptions) {
+    this.root = opts.root;
+    this.factory = opts.factory;
+    this.db = opts.db;
+    this.dataDir = opts.dataDir ?? join(opts.root, ".tinyfab");
+    this.now = opts.now ?? (() => new Date());
+  }
+
+  get definition(): Factory {
+    return this.factory;
+  }
+
+  onEvent(fn: (e: { id: number; type: string; task_id: number | null }) => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  // ---------- agents ----------
+
+  registerAgent(name: string, roles: string[]): AgentRow {
+    const known = new Set(Object.keys(this.factory.roles));
+    const unknown = roles.filter((r) => !known.has(r));
+    if (unknown.length) throw new EngineError(`Unknown role(s): ${unknown.join(", ")}. Roles in this factory: ${[...known].join(", ") || "(none)"}`);
+    const id = "a_" + randomBytes(4).toString("hex");
+    const at = this.ts();
+    this.db
+      .prepare("INSERT INTO agents (id, name, roles_json, connected_at, last_seen) VALUES (?, ?, ?, ?, ?)")
+      .run(id, name, JSON.stringify(roles), at, at);
+    this.event(null, "agent_registered", `agent:${name}`, { agent_id: id, roles });
+    return { id, name, roles };
+  }
+
+  private agent(agentId: string): AgentRow {
+    const row = this.db.prepare("SELECT id, name, roles_json FROM agents WHERE id = ?").get(agentId) as
+      | { id: string; name: string; roles_json: string }
+      | undefined;
+    if (!row) throw new EngineError(`Unknown agent "${agentId}". Call agent_register first.`);
+    this.db.prepare("UPDATE agents SET last_seen = ? WHERE id = ?").run(this.ts(), agentId);
+    return { id: row.id, name: row.name, roles: JSON.parse(row.roles_json) };
+  }
+
+  private actorOf(agentId: string): string {
+    return `agent:${this.agent(agentId).name}`;
+  }
+
+  // ---------- factory ----------
+
+  describe() {
+    this.sweep();
+    const counts = this.db
+      .prepare("SELECT station, state, COUNT(*) AS n FROM tasks GROUP BY station, state")
+      .all() as { station: string; state: string; n: number }[];
+    return {
+      name: this.factory.name,
+      description: this.factory.description,
+      roles: this.factory.roles,
+      stations: this.factory.stations.map((s) => ({
+        id: s.id,
+        description: s.description,
+        role: s.role ?? null,
+        gate: s.gate,
+        next: this.nextOf(s),
+        outputs: s.outputs,
+        checks: s.checks.map((c) => ({ name: c.name, type: c.type })),
+        counts: Object.fromEntries(counts.filter((c) => c.station === s.id).map((c) => [c.state, c.n])),
+      })),
+    };
+  }
+
+  // ---------- tasks ----------
+
+  createTask(actor: string, brief: string, stationId?: string, priority = 0): TaskRow {
+    this.sweep();
+    if (!brief.trim()) throw new EngineError("brief must not be empty");
+    const station = stationId ? this.station(stationId) : this.factory.stations[0]!;
+    const at = this.ts();
+    const res = this.db
+      .prepare(
+        "INSERT INTO tasks (brief, station, state, priority, created_at, updated_at) VALUES (?, ?, 'queued', ?, ?, ?)",
+      )
+      .run(brief, station.id, priority, at, at);
+    const id = Number(res.lastInsertRowid);
+    this.event(id, "task_created", actor, { brief, station: station.id, priority });
+    this.enterStation(id, station.id, null, actor);
+    return this.task(id);
+  }
+
+  listTasks(filter: { station?: string; state?: string; role?: string; limit?: number } = {}): TaskRow[] {
+    this.sweep();
+    const where: string[] = [];
+    const args: (string | number)[] = [];
+    if (filter.station) {
+      where.push("station = ?");
+      args.push(filter.station);
+    }
+    if (filter.state) {
+      where.push("state = ?");
+      args.push(filter.state);
+    }
+    if (filter.role) {
+      const ids = this.factory.stations.filter((s) => s.role === filter.role).map((s) => s.id);
+      if (!ids.length) return [];
+      where.push(`station IN (${ids.map(() => "?").join(",")})`);
+      args.push(...ids);
+    }
+    const sql = `SELECT * FROM tasks ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY id DESC LIMIT ?`;
+    return this.db.prepare(sql).all(...args, filter.limit ?? 100) as unknown as TaskRow[];
+  }
+
+  getTask(taskId: number) {
+    this.sweep();
+    const task = this.task(taskId);
+    const attempts = this.db.prepare("SELECT * FROM attempts WHERE task_id = ? ORDER BY id").all(taskId) as Record<string, unknown>[];
+    const checks = this.db
+      .prepare("SELECT c.* FROM checks c JOIN attempts a ON a.id = c.attempt_id WHERE a.task_id = ? ORDER BY c.id")
+      .all(taskId) as Record<string, unknown>[];
+    const approvals = this.db.prepare("SELECT * FROM approvals WHERE task_id = ? ORDER BY id").all(taskId);
+    return {
+      task,
+      attempts: attempts.map((a) => ({
+        ...a,
+        outputs: a.outputs_index_json ? JSON.parse(String(a.outputs_index_json)) : null,
+        evidence: a.evidence_json ? JSON.parse(String(a.evidence_json)) : null,
+        checks: checks.filter((c) => c.attempt_id === a.id),
+      })),
+      approvals,
+    };
+  }
+
+  trace(taskId: number) {
+    this.task(taskId);
+    const rows = this.db.prepare("SELECT * FROM events WHERE task_id = ? ORDER BY id").all(taskId) as {
+      payload_json: string | null;
+    }[];
+    return rows.map((r) => ({ ...r, payload: r.payload_json ? JSON.parse(r.payload_json) : null, payload_json: undefined }));
+  }
+
+  /** Claims the next queued task at a station the agent's role can work. */
+  claim(agentId: string, role: string) {
+    this.sweep();
+    const agent = this.agent(agentId);
+    if (!agent.roles.includes(role)) throw new EngineError(`Agent "${agent.name}" did not register role "${role}"`);
+    const stations = this.factory.stations.filter((s) => s.role === role).map((s) => s.id);
+    if (!stations.length) return null;
+    const row = this.db
+      .prepare(
+        `SELECT * FROM tasks WHERE state = 'queued' AND station IN (${stations.map(() => "?").join(",")})
+         ORDER BY priority DESC, id ASC LIMIT 1`,
+      )
+      .get(...stations) as TaskRow | undefined;
+    if (!row) return null;
+
+    const station = this.station(row.station);
+    const n = row.station_attempts + 1;
+    const at = this.ts();
+    const lease = this.leaseUntil(station);
+    this.db
+      .prepare("UPDATE tasks SET state = 'working', claimed_by = ?, lease_until = ?, station_attempts = ?, updated_at = ? WHERE id = ?")
+      .run(agentId, lease, n, at, row.id);
+    const attempt = this.db
+      .prepare("INSERT INTO attempts (task_id, station, n, agent_id, status, started_at) VALUES (?, ?, ?, ?, 'working', ?)")
+      .run(row.id, station.id, n, agentId, at);
+    this.event(row.id, "task_claimed", `agent:${agent.name}`, { station: station.id, attempt: n, attempt_id: Number(attempt.lastInsertRowid) });
+
+    return {
+      task: this.task(row.id),
+      attempt: { id: Number(attempt.lastInsertRowid), n },
+      station: {
+        id: station.id,
+        description: station.description,
+        instructions: this.instructionsOf(station),
+        outputs: station.outputs,
+        checks: station.checks.map((c) => ({ name: c.name, type: c.type })),
+        limits: station.limits,
+        lease_until: lease,
+      },
+      guides: this.guidesFor(role),
+      feedback: row.feedback,
+      previous_attempts: this.previousAttempts(row.id, station.id),
+    };
+  }
+
+  heartbeat(agentId: string, taskId: number) {
+    const task = this.ownedWorking(agentId, taskId);
+    const lease = this.leaseUntil(this.station(task.station));
+    this.db.prepare("UPDATE tasks SET lease_until = ?, updated_at = ? WHERE id = ?").run(lease, this.ts(), taskId);
+    return { lease_until: lease };
+  }
+
+  release(agentId: string, taskId: number, reason: string) {
+    const task = this.ownedWorking(agentId, taskId);
+    this.endAttempt(taskId, task.station, "released");
+    this.db
+      .prepare("UPDATE tasks SET state = 'queued', claimed_by = NULL, lease_until = NULL, station_attempts = station_attempts - 1, updated_at = ? WHERE id = ?")
+      .run(this.ts(), taskId);
+    this.event(taskId, "task_released", this.actorOf(agentId), { reason });
+    return this.task(taskId);
+  }
+
+  /** Ends an attempt with its outputs, then runs the station checks and moves the task. */
+  async submit(
+    agentId: string,
+    taskId: number,
+    outputs: Record<string, string>,
+    evidence: Evidence[] = [],
+    cost: Cost = {},
+  ) {
+    const task = this.ownedWorking(agentId, taskId);
+    const station = this.station(task.station);
+    const actor = this.actorOf(agentId);
+
+    const missing = station.outputs.filter((o) => o.required && !(outputs[o.name] ?? "").trim()).map((o) => o.name);
+    if (missing.length) throw new EngineError(`Missing required output(s): ${missing.join(", ")}`);
+    const expected = new Set(station.outputs.map((o) => o.name));
+    const extra = Object.keys(outputs).filter((k) => !expected.has(k));
+    if (extra.length) throw new EngineError(`Unexpected output(s): ${extra.join(", ")}. Expected: ${[...expected].join(", ") || "(none)"}`);
+    const totalChars = Object.values(outputs).reduce((n, v) => n + v.length, 0);
+    const max = station.limits.max_output_chars;
+    if (max && totalChars > max) throw new EngineError(`Outputs are ${totalChars} chars, over this station's limit of ${max}. Split the work into smaller tasks.`);
+
+    const attempt = this.db
+      .prepare("SELECT id, n FROM attempts WHERE task_id = ? AND station = ? AND status = 'working' ORDER BY id DESC LIMIT 1")
+      .get(taskId, station.id) as { id: number; n: number };
+    // Folder number counts every attempt at this station, across rounds, so a new round never overwrites files.
+    const seq = (this.db.prepare("SELECT COUNT(*) AS c FROM attempts WHERE task_id = ? AND station = ? AND id <= ?").get(taskId, station.id, attempt.id) as { c: number }).c;
+    const dir = join(this.dataDir, "tasks", String(taskId), station.id, String(seq));
+    const index = this.writeOutputs(dir, station, outputs, evidence);
+
+    this.db
+      .prepare("UPDATE attempts SET status = 'submitted', ended_at = ?, outputs_index_json = ?, evidence_json = ?, cost_usd = ?, tokens_in = ?, tokens_out = ? WHERE id = ?")
+      .run(this.ts(), JSON.stringify(index), JSON.stringify(evidence), cost.usd ?? null, cost.tokens_in ?? null, cost.tokens_out ?? null, attempt.id);
+    this.db
+      .prepare("UPDATE tasks SET state = 'checking', claimed_by = NULL, lease_until = NULL, feedback = NULL, updated_at = ? WHERE id = ?")
+      .run(this.ts(), taskId);
+    this.event(taskId, "task_submitted", actor, { station: station.id, attempt: attempt.n, attempt_id: attempt.id, outputs: Object.keys(outputs), cost });
+
+    // Run checks in order; stop at the first failure.
+    const results: { name: string; type: string; status: "passed" | "failed"; output: string; check_id: number }[] = [];
+    for (const check of station.checks) {
+      if (check.type !== "command") continue; // other types are refused at load in this version
+      const started = this.ts();
+      const env: Record<string, string> = {
+        TINYFAB_TASK_ID: String(taskId),
+        TINYFAB_STATION: station.id,
+        TINYFAB_ATTEMPT: String(attempt.n),
+        TINYFAB_ATTEMPT_DIR: dir,
+      };
+      for (const [name, file] of Object.entries(index)) env[`TINYFAB_OUTPUT_${name.toUpperCase().replace(/-/g, "_")}`] = join(this.root, file);
+      const r = await runCommand(check.run, { cwd: this.root, env, timeoutS: check.timeout_s });
+      const status = r.passed ? "passed" : "failed";
+      const ins = this.db
+        .prepare("INSERT INTO checks (attempt_id, name, type, status, output, run_by, started_at, ended_at) VALUES (?, ?, 'command', ?, ?, 'tinyfab', ?, ?)")
+        .run(attempt.id, check.name, status, r.output, started, this.ts());
+      const checkId = Number(ins.lastInsertRowid);
+      this.event(taskId, `check_${status}`, "system", { check: check.name, type: "command", exit_code: r.exitCode, timed_out: r.timedOut, check_id: checkId });
+      results.push({ name: check.name, type: "command", status, output: r.output, check_id: checkId });
+      if (!r.passed) break;
+    }
+
+    const failed = results.find((r) => r.status === "failed");
+    if (failed) {
+      this.db.prepare("UPDATE attempts SET status = 'failed' WHERE id = ?").run(attempt.id);
+      const feedback = `Check "${failed.name}" failed on attempt ${attempt.n}:\n${failed.output}`.trim();
+      this.onFail(taskId, station, feedback);
+    } else {
+      this.db.prepare("UPDATE attempts SET status = 'passed' WHERE id = ?").run(attempt.id);
+      this.passStation(taskId, station, actor);
+    }
+    const budget = station.limits.budget_usd;
+    if (budget !== undefined) {
+      const spent = (this.db.prepare("SELECT COALESCE(SUM(cost_usd), 0) AS s FROM attempts WHERE task_id = ? AND station = ?").get(taskId, station.id) as { s: number }).s;
+      const now = this.task(taskId);
+      if (spent > budget && now.station === station.id && now.state === "queued") {
+        this.setState(taskId, "blocked", `Budget of $${budget} at station "${station.id}" exceeded ($${spent.toFixed(2)} reported).`);
+        this.event(taskId, "task_blocked", "system", { reason: "budget", spent, budget });
+      }
+    }
+    return { attempt_id: attempt.id, checks: results.map(({ check_id, ...r }) => r), task: this.task(taskId) };
+  }
+
+  tagFailure(actor: string, attemptId: number, cause: FailureCause, note = "") {
+    if (!FAILURE_CAUSES.includes(cause)) throw new EngineError(`cause must be one of ${FAILURE_CAUSES.join(", ")}`);
+    const a = this.db.prepare("SELECT id, task_id, status FROM attempts WHERE id = ?").get(attemptId) as
+      | { id: number; task_id: number; status: string }
+      | undefined;
+    if (!a) throw new EngineError(`Unknown attempt ${attemptId}`);
+    if (a.status !== "failed") throw new EngineError(`Attempt ${attemptId} did not fail (status: ${a.status})`);
+    const check = this.db.prepare("SELECT id FROM checks WHERE attempt_id = ? AND status = 'failed' ORDER BY id DESC LIMIT 1").get(attemptId) as { id: number } | undefined;
+    this.db.prepare("INSERT INTO failures (attempt_id, check_id, cause, note, at) VALUES (?, ?, ?, ?, ?)").run(attemptId, check?.id ?? null, cause, note, this.ts());
+    this.event(a.task_id, "failure_tagged", actor, { attempt_id: attemptId, cause, note });
+    return { attempt_id: attemptId, cause };
+  }
+
+  // ---------- human actions (relayed by an agent) ----------
+
+  approve(taskId: number, note: string | undefined, viaAgentId: string) {
+    this.sweep();
+    const via = this.agent(viaAgentId);
+    const task = this.task(taskId);
+    if (task.state !== "awaiting_approval") throw new EngineError(`Task ${taskId} is ${task.state}, not awaiting approval`);
+    const station = this.station(task.station);
+    this.recordApproval(taskId, station.id, "approved", note, via);
+    this.advance(taskId, station, `human(via ${via.name})`);
+    return this.task(taskId);
+  }
+
+  reject(taskId: number, note: string, sendTo: string | undefined, viaAgentId: string) {
+    this.sweep();
+    const via = this.agent(viaAgentId);
+    const task = this.task(taskId);
+    if (task.state !== "awaiting_approval") throw new EngineError(`Task ${taskId} is ${task.state}, not awaiting approval`);
+    if (!note.trim()) throw new EngineError("A rejection needs a note: it becomes the feedback for the next attempt");
+    const station = this.station(task.station);
+    this.recordApproval(taskId, station.id, "rejected", note, via);
+    const actor = `human(via ${via.name})`;
+    const target = sendTo ? this.station(sendTo).id : station.role ? station.id : this.lastWorkedStation(taskId);
+    const feedback = `Rejected at "${station.id}": ${note}`;
+    if (!target) {
+      this.setState(taskId, "blocked", feedback);
+      this.event(taskId, "task_blocked", actor, { reason: "rejected, no station to send back to" });
+    } else {
+      this.enterStation(taskId, target, feedback, actor);
+    }
+    return this.task(taskId);
+  }
+
+  unblock(taskId: number, note: string, viaAgentId: string) {
+    const via = this.agent(viaAgentId);
+    const task = this.task(taskId);
+    if (task.state !== "blocked") throw new EngineError(`Task ${taskId} is ${task.state}, not blocked`);
+    this.enterStation(taskId, task.station, note ? `Unblocked: ${note}` : task.feedback, `human(via ${via.name})`);
+    return this.task(taskId);
+  }
+
+  cancel(actor: string, taskId: number, reason: string) {
+    const task = this.task(taskId);
+    if (task.state === "done" || task.state === "cancelled") throw new EngineError(`Task ${taskId} is already ${task.state}`);
+    if (task.state === "working") this.endAttempt(taskId, task.station, "cancelled");
+    this.db.prepare("UPDATE tasks SET state = 'cancelled', claimed_by = NULL, lease_until = NULL, updated_at = ? WHERE id = ?").run(this.ts(), taskId);
+    this.event(taskId, "task_cancelled", actor, { reason });
+    return this.task(taskId);
+  }
+
+  // ---------- internals ----------
+
+  private onFail(taskId: number, station: Station, feedback: string) {
+    const task = this.task(taskId);
+    const limit = Math.min(1 + station.on_fail.retry, station.limits.max_attempts ?? Infinity);
+    if (task.station_attempts < limit) {
+      this.setState(taskId, "queued", feedback);
+      this.event(taskId, "task_retry", "system", { station: station.id, attempts: task.station_attempts, limit });
+    } else if (station.on_fail.then === "block") {
+      this.setState(taskId, "blocked", feedback);
+      this.event(taskId, "task_blocked", "system", { reason: "max attempts", station: station.id, attempts: task.station_attempts });
+    } else {
+      this.enterStation(taskId, station.on_fail.then, feedback, "system");
+    }
+  }
+
+  private passStation(taskId: number, station: Station, actor: string) {
+    if (station.gate === "human") {
+      this.setState(taskId, "awaiting_approval", null);
+      this.event(taskId, "awaiting_approval", "system", { station: station.id });
+    } else {
+      this.advance(taskId, station, actor);
+    }
+  }
+
+  private advance(taskId: number, from: Station, actor: string) {
+    this.enterStation(taskId, this.nextOf(from), null, actor);
+  }
+
+  /** Puts a task at the start of a station (or done). Human-only stations wait for approval. */
+  private enterStation(taskId: number, stationId: string, feedback: string | null, actor: string) {
+    const at = this.ts();
+    if (stationId === DONE) {
+      this.db
+        .prepare("UPDATE tasks SET state = 'done', claimed_by = NULL, lease_until = NULL, feedback = NULL, updated_at = ? WHERE id = ?")
+        .run(at, taskId);
+      this.event(taskId, "task_done", actor, {});
+      return;
+    }
+    const station = this.station(stationId);
+    const state: TaskState = station.role ? "queued" : "awaiting_approval";
+    this.db
+      .prepare("UPDATE tasks SET station = ?, state = ?, station_attempts = 0, claimed_by = NULL, lease_until = NULL, feedback = ?, updated_at = ? WHERE id = ?")
+      .run(station.id, state, feedback, at, taskId);
+    this.event(taskId, "task_entered_station", actor, { station: station.id, state });
+  }
+
+  private nextOf(s: Station): string {
+    if (s.next) return s.next;
+    const i = this.factory.stations.findIndex((x) => x.id === s.id);
+    return this.factory.stations[i + 1]?.id ?? DONE;
+  }
+
+  private lastWorkedStation(taskId: number): string | null {
+    const row = this.db.prepare("SELECT station FROM attempts WHERE task_id = ? ORDER BY id DESC LIMIT 1").get(taskId) as { station: string } | undefined;
+    return row && this.factory.stations.some((s) => s.id === row.station && s.role) ? row.station : null;
+  }
+
+  /** Returns expired leases to the queue. */
+  private sweep() {
+    const now = this.ts();
+    const expired = this.db.prepare("SELECT id, station, claimed_by FROM tasks WHERE state = 'working' AND lease_until < ?").all(now) as {
+      id: number;
+      station: string;
+      claimed_by: string;
+    }[];
+    for (const t of expired) {
+      this.endAttempt(t.id, t.station, "expired");
+      this.setState(t.id, "queued", "Previous attempt's lease expired without a submit.");
+      this.event(t.id, "lease_expired", "system", { agent_id: t.claimed_by });
+    }
+  }
+
+  private ownedWorking(agentId: string, taskId: number): TaskRow {
+    this.sweep();
+    this.agent(agentId);
+    const task = this.task(taskId);
+    if (task.state !== "working" || task.claimed_by !== agentId) {
+      throw new EngineError(`Task ${taskId} is not claimed by you (state: ${task.state}). Its lease may have expired; claim again.`);
+    }
+    return task;
+  }
+
+  private endAttempt(taskId: number, station: string, status: string) {
+    this.db
+      .prepare("UPDATE attempts SET status = ?, ended_at = ? WHERE task_id = ? AND station = ? AND status = 'working'")
+      .run(status, this.ts(), taskId, station);
+  }
+
+  private setState(taskId: number, state: TaskState, feedback: string | null) {
+    this.db
+      .prepare("UPDATE tasks SET state = ?, claimed_by = NULL, lease_until = NULL, feedback = ?, updated_at = ? WHERE id = ?")
+      .run(state, feedback, this.ts(), taskId);
+  }
+
+  private recordApproval(taskId: number, station: string, decision: string, note: string | undefined, via: AgentRow) {
+    this.db
+      .prepare("INSERT INTO approvals (task_id, station, decision, note, actor, via_agent_id, at) VALUES (?, ?, ?, ?, 'human', ?, ?)")
+      .run(taskId, station, decision, note ?? null, via.id, this.ts());
+    this.event(taskId, `task_${decision}`, `human(via ${via.name})`, { station, note: note ?? null });
+  }
+
+  private writeOutputs(dir: string, station: Station, outputs: Record<string, string>, evidence: Evidence[]) {
+    mkdirSync(dir, { recursive: true });
+    const ext = { text: "md", diff: "patch", url: "url.txt", file: "path.txt" } as const;
+    const index: Record<string, string> = {};
+    for (const spec of station.outputs) {
+      const value = outputs[spec.name];
+      if (value === undefined) continue;
+      const file = join(dir, `${spec.name}.${ext[spec.kind]}`);
+      writeFileSync(file, value);
+      index[spec.name] = relative(this.root, file);
+    }
+    if (evidence.length) writeFileSync(join(dir, "evidence.json"), JSON.stringify(evidence, null, 2));
+    return index;
+  }
+
+  private previousAttempts(taskId: number, stationId: string) {
+    const attempts = this.db
+      .prepare("SELECT id, n, status, outputs_index_json FROM attempts WHERE task_id = ? AND station = ? AND status != 'working' ORDER BY id")
+      .all(taskId, stationId) as { id: number; n: number; status: string; outputs_index_json: string | null }[];
+    return attempts.map((a) => ({
+      attempt_id: a.id,
+      n: a.n,
+      status: a.status,
+      outputs: a.outputs_index_json ? JSON.parse(a.outputs_index_json) : null,
+      checks: this.db.prepare("SELECT name, status, output FROM checks WHERE attempt_id = ? ORDER BY id").all(a.id),
+    }));
+  }
+
+  private instructionsOf(s: Station): string | null {
+    if (!s.instructions) return null;
+    if (looksLikePath(s.instructions)) {
+      const p = join(this.root, s.instructions);
+      return existsSync(p) ? readFileSync(p, "utf8") : `(missing file ${s.instructions})`;
+    }
+    return s.instructions;
+  }
+
+  private guidesFor(role: string) {
+    return this.factory.guides
+      .filter((g) => !g.for || g.for.includes(role))
+      .map((g) => {
+        const p = join(this.root, g.path);
+        return { path: g.path, content: existsSync(p) ? readFileSync(p, "utf8") : "(missing file)" };
+      });
+  }
+
+  private leaseUntil(s: Station): string {
+    const min = s.limits.lease_minutes ?? DEFAULT_LEASE_MIN;
+    return new Date(this.now().getTime() + min * 60_000).toISOString();
+  }
+
+  private station(id: string): Station {
+    const s = this.factory.stations.find((x) => x.id === id);
+    if (!s) throw new EngineError(`Unknown station "${id}"`);
+    return s;
+  }
+
+  private task(id: number): TaskRow {
+    const t = this.db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as TaskRow | undefined;
+    if (!t) throw new EngineError(`Unknown task ${id}`);
+    return t;
+  }
+
+  private ts(): string {
+    return this.now().toISOString();
+  }
+
+  private event(taskId: number | null, type: string, actor: string, payload: unknown) {
+    const res = this.db
+      .prepare("INSERT INTO events (at, task_id, type, actor, payload_json) VALUES (?, ?, ?, ?, ?)")
+      .run(this.ts(), taskId, type, actor, JSON.stringify(payload));
+    const e = { id: Number(res.lastInsertRowid), type, task_id: taskId };
+    for (const fn of this.listeners) fn(e);
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "name": "tinyfab",
+  "version": "0.1.0",
+  "description": "Run your own factory: define the work, plug in your agents over MCP, watch status, traces and costs.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "tinyfab": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "templates",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "dev": "tsc -p tsconfig.json --watch"
+  },
+  "keywords": [
+    "mcp",
+    "agents",
+    "software-factory",
+    "workflow",
+    "ai"
+  ],
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "5.9",
+    "vitest": "^5.1.2"
+  }
+}

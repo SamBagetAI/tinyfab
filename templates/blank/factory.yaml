@@ -1,0 +1,22 @@
+# tinyfab factory: blank starting point
+version: 1
+name: my-factory
+
+roles:
+  worker:
+    description: Does the work described in the brief
+
+stations:
+  - id: work
+    role: worker
+    instructions: stations/work.md
+    outputs:
+      - { name: result, kind: text }
+    checks: []
+    # Add checks, for example:
+    # - { type: command, name: tests, run: "npm test" }
+
+  - id: review
+    description: You review the result. Approve = done.
+    gate: human
+    next: done

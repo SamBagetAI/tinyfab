@@ -1,0 +1,197 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { Engine, EngineError, FAILURE_CAUSES } from "../engine/engine.js";
+
+export const VERSION = "0.1.0";
+
+/** Tools that act for a human. Keep them on "ask every time" in your agent. */
+export const HUMAN_TOOLS = ["task_approve", "task_reject", "task_unblock"] as const;
+
+type Result = { content: { type: "text"; text: string }[]; isError?: boolean };
+
+function ok(value: unknown): Result {
+  return { content: [{ type: "text", text: JSON.stringify(value, null, 2) }] };
+}
+
+function fail(e: unknown): Result {
+  const msg = e instanceof EngineError ? e.message : `Internal error: ${(e as Error).message}`;
+  return { content: [{ type: "text", text: msg }], isError: true };
+}
+
+/**
+ * One MCP server per client session. The session remembers which agent registered,
+ * so the agent id never has to travel in tool arguments.
+ */
+export function createSessionServer(engine: Engine): McpServer {
+  const server = new McpServer({ name: "tinyfab", version: VERSION });
+  let agentId: string | null = null;
+  let agentName = "unregistered";
+
+  const needAgent = (): string => {
+    if (!agentId) throw new EngineError("Call agent_register first (name + roles) in this session.");
+    return agentId;
+  };
+  const actor = () => (agentId ? `agent:${agentName}` : "agent:unregistered");
+  const run = async (fn: () => unknown | Promise<unknown>): Promise<Result> => {
+    try {
+      return ok(await fn());
+    } catch (e) {
+      return fail(e);
+    }
+  };
+
+  server.registerTool(
+    "agent_register",
+    {
+      description:
+        "Start here. Registers this session as an agent with a name and the roles it will work (see factory_describe for roles). Human actions (approve, reject, unblock) only need a name.",
+      inputSchema: { name: z.string().min(1), roles: z.array(z.string()).default([]) },
+    },
+    ({ name, roles }) =>
+      run(() => {
+        const a = engine.registerAgent(name, roles);
+        agentId = a.id;
+        agentName = a.name;
+        return { agent: a, next: roles.length ? "Call task_claim with one of your roles." : "You can create tasks, list them and relay human approvals." };
+      }),
+  );
+
+  server.registerTool(
+    "factory_describe",
+    { description: "Describes the factory: stations in order, roles, outputs, checks and task counts per state." },
+    () => run(() => engine.describe()),
+  );
+
+  server.registerTool(
+    "task_create",
+    {
+      description: "Adds a task to the factory. Default station is the first one. A human-only first station (gate: human) waits for task_approve.",
+      inputSchema: {
+        brief: z.string().min(1).describe("What should be produced, for whom, and why"),
+        station: z.string().optional(),
+        priority: z.number().int().default(0),
+      },
+    },
+    ({ brief, station, priority }) => run(() => engine.createTask(actor(), brief, station, priority)),
+  );
+
+  server.registerTool(
+    "task_list",
+    {
+      description: "Lists tasks, newest first. Filter by station, state (queued, working, checking, awaiting_approval, blocked, done, cancelled) or role.",
+      inputSchema: {
+        station: z.string().optional(),
+        state: z.string().optional(),
+        role: z.string().optional(),
+        limit: z.number().int().positive().max(500).default(50),
+      },
+    },
+    (filter) => run(() => engine.listTasks(filter)),
+  );
+
+  server.registerTool(
+    "task_get",
+    {
+      description: "Full detail of one task: attempts, outputs (file paths), evidence, check results and approvals.",
+      inputSchema: { task_id: z.number().int() },
+    },
+    ({ task_id }) => run(() => engine.getTask(task_id)),
+  );
+
+  server.registerTool(
+    "task_claim",
+    {
+      description:
+        "Claims the next queued task for one of your roles. Returns the brief, station instructions, guides, required outputs, checks and feedback from earlier attempts. Returns null when there is nothing to do. Keep the lease alive with task_heartbeat on long work.",
+      inputSchema: { role: z.string() },
+    },
+    ({ role }) => run(() => engine.claim(needAgent(), role) ?? { task: null, message: `No queued task for role "${role}".` }),
+  );
+
+  server.registerTool(
+    "task_heartbeat",
+    { description: "Renews your lease on a task you are working.", inputSchema: { task_id: z.number().int() } },
+    ({ task_id }) => run(() => engine.heartbeat(needAgent(), task_id)),
+  );
+
+  server.registerTool(
+    "task_release",
+    {
+      description: "Gives a claimed task back to the queue without submitting.",
+      inputSchema: { task_id: z.number().int(), reason: z.string() },
+    },
+    ({ task_id, reason }) => run(() => engine.release(needAgent(), task_id, reason)),
+  );
+
+  server.registerTool(
+    "task_submit",
+    {
+      description:
+        "Ends your attempt. tinyfab stores the outputs as files, runs the station checks, then moves the task: next station, waiting for human approval, retry with feedback, or blocked. Report your cost if you know it.",
+      inputSchema: {
+        task_id: z.number().int(),
+        outputs: z.record(z.string(), z.string()).describe("One entry per station output name; for kind file, the file path"),
+        evidence: z
+          .array(z.object({ kind: z.string(), value: z.string(), note: z.string().optional() }))
+          .default([])
+          .describe("Proof of the work: command output, links, screenshot paths"),
+        cost: z
+          .object({ usd: z.number().optional(), tokens_in: z.number().int().optional(), tokens_out: z.number().int().optional() })
+          .default({}),
+      },
+    },
+    ({ task_id, outputs, evidence, cost }) => run(() => engine.submit(needAgent(), task_id, outputs, evidence, cost)),
+  );
+
+  server.registerTool(
+    "failure_tag",
+    {
+      description: `Records the root cause of a failed attempt so the factory can improve: ${FAILURE_CAUSES.join(", ")}. spec = the brief or instructions were unclear; harness = a guide, check or tool was missing or wrong; agent = the agent made a mistake.`,
+      inputSchema: { attempt_id: z.number().int(), cause: z.enum(FAILURE_CAUSES), note: z.string().default("") },
+    },
+    ({ attempt_id, cause, note }) => run(() => engine.tagFailure(actor(), attempt_id, cause, note)),
+  );
+
+  server.registerTool(
+    "task_approve",
+    {
+      description:
+        "HUMAN ACTION. Only call this when the human user explicitly approves this task in the conversation. Passes a human gate and moves the task on.",
+      inputSchema: { task_id: z.number().int(), note: z.string().optional() },
+    },
+    ({ task_id, note }) => run(() => engine.approve(task_id, note, needAgent())),
+  );
+
+  server.registerTool(
+    "task_reject",
+    {
+      description:
+        "HUMAN ACTION. Only call this when the human user explicitly rejects this task. The note becomes feedback for the next attempt. Optionally send the task to another station.",
+      inputSchema: { task_id: z.number().int(), note: z.string().min(1), send_to: z.string().optional() },
+    },
+    ({ task_id, note, send_to }) => run(() => engine.reject(task_id, note, send_to, needAgent())),
+  );
+
+  server.registerTool(
+    "task_unblock",
+    {
+      description: "HUMAN ACTION. Only call this when the human user asks to unblock this task. Returns it to the queue with a fresh attempt count.",
+      inputSchema: { task_id: z.number().int(), note: z.string().default("") },
+    },
+    ({ task_id, note }) => run(() => engine.unblock(task_id, note, needAgent())),
+  );
+
+  server.registerTool(
+    "task_cancel",
+    { description: "Cancels a task.", inputSchema: { task_id: z.number().int(), reason: z.string() } },
+    ({ task_id, reason }) => run(() => engine.cancel(actor(), task_id, reason)),
+  );
+
+  server.registerTool(
+    "trace_get",
+    { description: "Full event history of a task, oldest first.", inputSchema: { task_id: z.number().int() } },
+    ({ task_id }) => run(() => engine.trace(task_id)),
+  );
+
+  return server;
+}

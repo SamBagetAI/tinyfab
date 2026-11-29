@@ -1,0 +1,37 @@
+# tinyfab factory: content (posts and emails)
+# The line stops at "ready to publish". tinyfab never posts or sends anything.
+version: 1
+name: content
+description: Turns an idea into a checked draft, ready for you to publish or send.
+
+guides:
+  - path: guides/voice.md
+  - path: guides/audience.md
+
+roles:
+  writer:
+    description: Drafts posts and emails from an approved brief
+
+stations:
+  - id: brief
+    description: You state the idea, the channel (LinkedIn, email), the audience and the goal. Approve to start drafting.
+    gate: human
+
+  - id: draft
+    role: writer
+    instructions: stations/draft.md
+    outputs:
+      - { name: text, kind: text }
+      - { name: sources, kind: text, required: false }
+    checks:
+      - type: command
+        name: length
+        run: node checks/length.mjs --max 1300
+      # 0.2 adds agent judges, graded by a different agent than the writer:
+      # - { type: judge, name: voice, role: reviewer, rubric: rubrics/voice.md, pass: "score >= 4" }
+    on_fail: { retry: 2, then: block }
+
+  - id: approve
+    description: You read the final draft. Approve = ready to publish. Reject = back to drafting with your note.
+    gate: human
+    next: done

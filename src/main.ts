@@ -1,0 +1,169 @@
+import { createHash } from "node:crypto";
+import { appendFileSync, cpSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Engine } from "./engine/engine.js";
+import { FactoryError, loadFactory } from "./factory/schema.js";
+import { startServer } from "./http.js";
+import { HUMAN_TOOLS, VERSION } from "./mcp/server.js";
+import { openDb } from "./store/db.js";
+
+const TEMPLATES = join(dirname(fileURLToPath(import.meta.url)), "..", "templates");
+const DEFAULT_PORT = 4317;
+
+const HELP = `tinyfab ${VERSION}: run your own factory, with your agents over MCP.
+
+Usage:
+  tinyfab init [--template content|blank]   write factory.yaml and starter files here
+  tinyfab serve [--port ${DEFAULT_PORT}]             start the MCP server (and status page)
+  tinyfab validate                          check factory.yaml
+  tinyfab mcp-config [claude|codex]         print how to connect an agent
+
+Options:
+  --dir <path>   project folder (default: current folder)
+`;
+
+export async function main(argv: string[]): Promise<number> {
+  const [cmd, ...rest] = argv;
+  const opts = parseFlags(rest);
+  const root = resolve(String(opts.dir ?? "."));
+  try {
+    switch (cmd) {
+      case "init":
+        return init(root, String(opts.template ?? "content"));
+      case "validate":
+        loadFactory(root);
+        console.log("factory.yaml is valid.");
+        return 0;
+      case "serve":
+        return await serve(root, Number(opts.port ?? DEFAULT_PORT));
+      case "mcp-config":
+        console.log(mcpConfig(String(opts._[0] ?? "claude"), Number(opts.port ?? DEFAULT_PORT)));
+        return 0;
+      case undefined:
+      case "help":
+      case "--help":
+      case "-h":
+        console.log(HELP);
+        return 0;
+      case "--version":
+      case "-v":
+        console.log(VERSION);
+        return 0;
+      default:
+        console.error(`Unknown command "${cmd}".\n\n${HELP}`);
+        return 1;
+    }
+  } catch (e) {
+    if (e instanceof FactoryError) {
+      console.error(e.message);
+      return 1;
+    }
+    throw e;
+  }
+}
+
+function init(root: string, template: string): number {
+  const src = join(TEMPLATES, template);
+  if (!existsSync(src)) {
+    console.error(`Unknown template "${template}". Available: ${readdirSync(TEMPLATES).join(", ")}`);
+    return 1;
+  }
+  const written: string[] = [];
+  const skipped: string[] = [];
+  for (const file of walk(src)) {
+    const rel = relative(src, file);
+    const dest = join(root, rel);
+    if (existsSync(dest)) {
+      skipped.push(rel);
+      continue;
+    }
+    cpSync(file, dest, { recursive: true });
+    written.push(rel);
+  }
+  const gi = join(root, ".gitignore");
+  const line = ".tinyfab/tinyfab.db*";
+  if (!existsSync(gi) || !readFileSync(gi, "utf8").includes(line)) {
+    appendFileSync(gi, `${existsSync(gi) ? "\n" : ""}# tinyfab: keep the database local; outputs in .tinyfab/tasks are yours to commit or not\n${line}\n`);
+    written.push(".gitignore (tinyfab entry)");
+  }
+  console.log(`Template "${template}" in ${root}`);
+  for (const w of written) console.log(`  + ${w}`);
+  for (const s of skipped) console.log(`  = ${s} (exists, kept)`);
+  console.log(`\nNext: edit factory.yaml and the guides, then run "tinyfab serve".`);
+  return 0;
+}
+
+async function serve(root: string, port: number): Promise<number> {
+  const factory = loadFactory(root);
+  const db = openDb(join(root, ".tinyfab", "tinyfab.db"));
+  recordFactoryVersion(db, readFileSync(join(root, "factory.yaml"), "utf8"));
+  const engine = new Engine({ root, factory, db });
+  const running = await startServer(engine, port);
+  const url = `http://127.0.0.1:${running.port}`;
+  console.log(`tinyfab ${VERSION}: factory "${factory.name}" (${factory.stations.length} stations)`);
+  console.log(`  MCP     ${url}/mcp`);
+  console.log(`  Status  ${url}/`);
+  console.log(`\nKeep ${HUMAN_TOOLS.join(", ")} on "ask every time" in your agent, so each approval is a human click.`);
+  console.log(`Run "tinyfab mcp-config" to see how. Ctrl+C to stop.`);
+  await new Promise<void>((r) => {
+    process.once("SIGINT", r);
+    process.once("SIGTERM", r);
+  });
+  await running.close();
+  db.close();
+  return 0;
+}
+
+function recordFactoryVersion(db: ReturnType<typeof openDb>, content: string) {
+  const hash = createHash("sha256").update(content).digest("hex").slice(0, 16);
+  const last = db.prepare("SELECT hash FROM factory_versions ORDER BY id DESC LIMIT 1").get() as { hash: string } | undefined;
+  if (last?.hash !== hash) {
+    db.prepare("INSERT INTO factory_versions (at, hash, content, reason) VALUES (?, ?, ?, ?)").run(new Date().toISOString(), hash, content, last ? "changed on disk" : "first load");
+  }
+}
+
+export function mcpConfig(client: string, port: number): string {
+  const url = `http://127.0.0.1:${port}/mcp`;
+  const ask = HUMAN_TOOLS.map((t) => `"mcp__tinyfab__${t}"`).join(", ");
+  if (client === "codex") {
+    return `# ~/.codex/config.toml
+[mcp_servers.tinyfab]
+url = "${url}"
+
+# Keep human actions manual: ${HUMAN_TOOLS.join(", ")} should always need your approval.`;
+  }
+  return `# Connect Claude Code (run in your project):
+claude mcp add --transport http tinyfab ${url}
+
+# Keep human actions on "ask every time" (.claude/settings.json):
+{
+  "permissions": {
+    "ask": [${ask}]
+  }
+}`;
+}
+
+type Flags = { [k: string]: string | boolean | string[]; _: string[] };
+
+function parseFlags(args: string[]): Flags {
+  const out: Flags = { _: [] };
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a.startsWith("--")) {
+      const [k, v] = a.slice(2).split("=", 2) as [string, string | undefined];
+      if (v !== undefined) out[k] = v;
+      else if (args[i + 1] && !args[i + 1]!.startsWith("--")) out[k] = args[++i]!;
+      else out[k] = true;
+    } else out._.push(a);
+  }
+  return out;
+}
+
+function* walk(dir: string): Generator<string> {
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name);
+    if (statSync(p).isDirectory()) yield* walk(p);
+    else yield p;
+  }
+}
