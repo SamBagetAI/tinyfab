@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync, existsSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
 import type { Db } from "../store/db.js";
 import { DECISION_OUTPUT, DECISION_SECTIONS, type Factory, type Station, expandHome, looksLikePath, parseFactory, parsePassRule } from "../factory/schema.js";
 import { runCommand } from "./checks.js";
@@ -55,6 +55,8 @@ export interface Cost {
 export class EngineError extends Error {}
 
 const DONE = "done";
+/** File extension of each output kind, where tinyfab stores outputs. */
+const OUTPUT_EXT = { text: "md", diff: "patch", url: "url.txt", file: "path.txt" } as const;
 const DEFAULT_LEASE_MIN = 30;
 
 export interface EngineOptions {
@@ -362,8 +364,7 @@ export class Engine {
       .prepare("SELECT id, n FROM attempts WHERE task_id = ? AND station = ? AND status = 'working' ORDER BY id DESC LIMIT 1")
       .get(taskId, station.id) as { id: number; n: number };
     // Folder number counts every attempt at this station, across rounds, so a new round never overwrites files.
-    const seq = (this.db.prepare("SELECT COUNT(*) AS c FROM attempts WHERE task_id = ? AND station = ? AND id <= ?").get(taskId, station.id, attempt.id) as { c: number }).c;
-    const dir = join(this.dataDir, "tasks", String(taskId), station.id, String(seq));
+    const dir = this.attemptDir(taskId, station.id, attempt.id);
     const index = this.writeOutputs(dir, station, outputs, evidence);
 
     this.db
@@ -475,6 +476,12 @@ export class Engine {
     };
     const station = this.station(attempt.station);
     const index: Record<string, string> = attempt.outputs_index_json ? JSON.parse(attempt.outputs_index_json) : {};
+    // Every declared output gets a path, sent or not, so a command check can write one (the dev template's diff).
+    const dir = this.attemptDir(taskId, station.id, attempt.id);
+    mkdirSync(dir, { recursive: true });
+    const paths: Record<string, string> = Object.fromEntries(
+      station.outputs.map((spec) => [spec.name, index[spec.name] ?? relative(this.root, join(dir, `${spec.name}.${OUTPUT_EXT[spec.kind]}`))]),
+    );
     const results: { name: string; type: string; status: "passed" | "failed"; output: string }[] = [];
 
     for (let i = from; i < station.checks.length; i++) {
@@ -493,9 +500,10 @@ export class Engine {
         TINYFAB_TASK_ID: String(taskId),
         TINYFAB_STATION: station.id,
         TINYFAB_ATTEMPT: String(attempt.n),
-        TINYFAB_ATTEMPT_DIR: dirname(join(this.root, Object.values(index)[0] ?? join(".tinyfab", "tasks", String(taskId), station.id, "_"))),
+        TINYFAB_ATTEMPT_DIR: dir,
       };
-      for (const [name, file] of Object.entries(index)) env[`TINYFAB_OUTPUT_${name.toUpperCase().replace(/-/g, "_")}`] = join(this.root, file);
+      for (const [name, file] of Object.entries(paths)) env[`TINYFAB_OUTPUT_${name.toUpperCase().replace(/-/g, "_")}`] = join(this.root, file);
+      const before = Object.fromEntries(Object.entries(paths).map(([name, file]) => [name, fileStamp(join(this.root, file))]));
       if (check.type === "holdout") env.TINYFAB_HOLDOUT_DIR = expandHome(check.files);
       const r = await runCommand(check.run, { cwd: this.root, env, timeoutS: check.timeout_s });
 
@@ -516,6 +524,7 @@ export class Engine {
         check_id: Number(ins.lastInsertRowid),
       });
       results.push({ name: check.name, type: check.type, status, output: publicOutput });
+      if (passed && check.type === "command") this.pickUpWrittenOutputs(taskId, attempt.id, check.name, paths, before, index);
       if (!passed) {
         const label = verdict ? `Hidden check "${check.name}"` : `Check "${check.name}"`;
         this.failAttempt(taskId, attempt.id, station, `${label} failed on attempt ${attempt.n}:\n${publicOutput}`.trim());
@@ -526,6 +535,37 @@ export class Engine {
     this.db.prepare("UPDATE attempts SET status = 'passed' WHERE id = ?").run(attempt.id);
     this.passStation(taskId, station, "system");
     return { checks: results };
+  }
+
+  /**
+   * After a passed command check: any declared output file the check created or changed is stored as
+   * that output, replacing what the agent sent. The judge and the gate view then read tinyfab's version.
+   */
+  private pickUpWrittenOutputs(
+    taskId: number,
+    attemptId: number,
+    checkName: string,
+    paths: Record<string, string>,
+    before: Record<string, string | null>,
+    index: Record<string, string>,
+  ) {
+    const written = Object.entries(paths).filter(([name, file]) => {
+      const now = fileStamp(join(this.root, file));
+      return now !== null && now !== before[name];
+    });
+    if (!written.length) return;
+    for (const [name, file] of written) index[name] = file;
+    this.db.prepare("UPDATE attempts SET outputs_index_json = ? WHERE id = ?").run(JSON.stringify(index), attemptId);
+    for (const [name, file] of written) {
+      const chars = readFileSync(join(this.root, file), "utf8").length;
+      this.event(taskId, "output_written", "system", { output: name, check: checkName, chars, attempt_id: attemptId });
+    }
+  }
+
+  /** The folder of one attempt's files. The number counts every attempt at this station, across rounds. */
+  private attemptDir(taskId: number, stationId: string, attemptId: number) {
+    const seq = (this.db.prepare("SELECT COUNT(*) AS c FROM attempts WHERE task_id = ? AND station = ? AND id <= ?").get(taskId, stationId, attemptId) as { c: number }).c;
+    return join(this.dataDir, "tasks", String(taskId), stationId, String(seq));
   }
 
   private failAttempt(taskId: number, attemptId: number, station: Station, feedback: string) {
@@ -845,12 +885,11 @@ export class Engine {
 
   private writeOutputs(dir: string, station: Station, outputs: Record<string, string>, evidence: Evidence[]) {
     mkdirSync(dir, { recursive: true });
-    const ext = { text: "md", diff: "patch", url: "url.txt", file: "path.txt" } as const;
     const index: Record<string, string> = {};
     for (const spec of station.outputs) {
       const value = outputs[spec.name];
       if (value === undefined) continue;
-      const file = join(dir, `${spec.name}.${ext[spec.kind]}`);
+      const file = join(dir, `${spec.name}.${OUTPUT_EXT[spec.kind]}`);
       writeFileSync(file, value);
       index[spec.name] = relative(this.root, file);
     }
@@ -945,6 +984,13 @@ export class Engine {
     const e = { id: Number(res.lastInsertRowid), type, task_id: taskId };
     for (const fn of this.listeners) fn(e);
   }
+}
+
+/** Modification time and content hash of a file, or null when it does not exist: tells whether a check wrote it. */
+function fileStamp(path: string): string | null {
+  if (!existsSync(path)) return null;
+  const mtime = statSync(path, { bigint: true }).mtimeNs;
+  return `${mtime}:${createHash("sha256").update(readFileSync(path)).digest("hex")}`;
 }
 
 /** Reads a holdout scorer's verdict: the last stdout line that is JSON {pass, score?, summary?}. */
