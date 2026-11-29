@@ -1,0 +1,70 @@
+/* The factory floor of Home (design mock v3). Light only. Animations run only on the classes the
+   drawing sets while motion is on; the reduced-motion query and a hidden tab stop them as well. */
+.floor { overflow-x: auto; overscroll-behavior-x: contain; }
+.floor svg { display: block; width: 100%; height: auto; }
+.floor .floor-phone { display: none; }
+.floor .st { font: 600 11px var(--mono); letter-spacing: 0.14em; fill: var(--ink-2); }
+.floor .st .today { fill: var(--ink-3); letter-spacing: 0.04em; font-weight: 400; }
+.floor .num { font-family: var(--mono); font-weight: 700; fill: var(--ink); }
+.floor .sign { font-family: var(--mono); font-weight: 700; fill: var(--ink); }
+.floor .truck-n { font-family: var(--mono); font-weight: 700; fill: var(--ink); }
+.floor .who { font: 400 12px var(--mono); fill: var(--ink-3); }
+.floor .more { font: 600 11px var(--mono); fill: var(--ink-2); }
+.floor .fl-z text { font-family: var(--mono); fill: var(--ink); }
+
+/* Crates are links to their task. */
+.fl-crate { cursor: pointer; }
+.fl-crate:hover rect:first-of-type { fill: #f0dfb4; }
+.fl-crate:active rect:first-of-type { fill: #ddc690; }
+.fl-crate:focus { outline: none; }
+.fl-crate:focus-visible rect:first-of-type { stroke-width: 3.5; }
+
+/* Motion. Each part moves around its own origin, as drawn. */
+.fl-belt { animation: fl-belt 1.2s linear infinite; }
+.fl-roll { animation: fl-spin 1.2s linear infinite; }
+.fl-bob { animation: fl-bob 1.2s ease-in-out infinite; }
+.fl-swing { animation: fl-swing 0.6s ease-in-out infinite; }
+.fl-tick { animation: fl-tick 1.6s ease-in-out infinite; }
+.fl-scan { animation: fl-scan 2.4s ease-in-out infinite; }
+.fl-sign { animation: fl-sign 1.2s ease-in-out infinite; }
+.fl-flag { animation: fl-flag 2.4s steps(1, end) infinite; }
+.fl-z1 { animation: fl-z1 2.4s ease-in-out infinite; }
+.fl-z2 { animation: fl-z2 2.4s ease-in-out infinite; }
+.fl-slide { animation: fl-slide 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@keyframes fl-belt { to { stroke-dashoffset: -20; } }
+@keyframes fl-spin { to { transform: rotate(360deg); } }
+@keyframes fl-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1.5px); } }
+@keyframes fl-swing { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(-18deg); } }
+@keyframes fl-tick { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(-6deg); } }
+@keyframes fl-scan { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(-6px); } }
+@keyframes fl-sign { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+@keyframes fl-flag { 0%, 70% { opacity: 1; } 80% { opacity: 0.4; } 90%, 100% { opacity: 1; } }
+@keyframes fl-z1 { 0%, 100% { opacity: 0.6; } 50% { opacity: 0.15; } }
+@keyframes fl-z2 { 0%, 100% { opacity: 0.15; } 50% { opacity: 0.6; } }
+@keyframes fl-slide { from { transform: translateX(-40px); opacity: 0; } to { transform: none; opacity: 1; } }
+.floor.paused * { animation-play-state: paused !important; }
+@media (prefers-reduced-motion: reduce) { .floor * { animation: none !important; } }
+
+/* The belt snapped: the API or the stream failed. */
+.floor-error { display: flex; align-items: center; gap: 24px; padding: 16px 24px; overflow: hidden; }
+.floor-error .floor-snap { width: 340px; max-width: 55%; flex: none; }
+.snap-text p { margin: 0 0 12px; font: 400 13px var(--mono); color: var(--ink-2); }
+.lever {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px 0 10px;
+  font: 700 11px var(--mono); letter-spacing: 0.12em; color: var(--ink);
+  background: var(--paper); border: 1px solid var(--edge); cursor: pointer;
+}
+.lever svg { width: 28px; height: 28px; }
+.lever .lever-arm { transform-origin: 14px 18px; transition: transform 0.15s; }
+.lever:hover { background: var(--hover); }
+.lever:hover .lever-arm { transform: rotate(20deg); }
+.lever:active .lever-arm { transform: rotate(60deg); }
+.lever:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+@media (max-width: 720px) {
+  .floor { overflow: hidden; }
+  .floor .floor-desk { display: none; }
+  .floor .floor-phone { display: block; padding: 12px 12px 4px; box-sizing: border-box; }
+  .floor-error { flex-direction: column; align-items: stretch; gap: 8px; padding: 12px; }
+  .floor-error .floor-snap { width: 100%; max-width: none; }
+}

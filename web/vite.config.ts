@@ -14,8 +14,6 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": here("./src"),
-      // The current floor drawing, shared with the classic UI until task 28 replaces it.
-      "@classic/floor": here("../ui/floor.js"),
     },
   },
   build: {

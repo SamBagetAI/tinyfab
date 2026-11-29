@@ -1,10 +1,12 @@
 // Home (design mock v3): the floor on top, then the status list grouped as Needs you, Working and
 // Waiting for an agent, each row with its five-step track and its status in words, then "N shipped".
-import { floorModel, floorSvg } from "@classic/floor";
-import { useMemo } from "react";
-import { Button } from "@/components/ui/button";
+import { useEffect, useMemo, useState } from "react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Floor } from "@/floor/Floor";
+import { FloorError } from "@/floor/FloorError";
+import { floorModel, type Metrics } from "@/floor/model";
+import type { Live } from "@/lib/api";
 import { type Board, type Cell, doneCountOf, listModel, type Row } from "@/lib/board";
 
 export interface Factory {
@@ -15,26 +17,44 @@ export interface Factory {
 /** Task pages are still the classic ones until task 27 brings the decision page over. */
 const taskHref = (id: number) => `/classic/#/task/${id}`;
 
-export function Home({ board, factory, metrics, error }: { board: Board | null; factory: Factory | null; metrics: unknown; error: string | null }) {
+/** The live stream counts as down once it has not been live for this long. */
+const STREAM_GRACE_MS = 10_000;
+
+/** True once `live` has stayed away from "live" for STREAM_GRACE_MS. */
+function useStreamDown(live: Live): boolean {
+  const [down, setDown] = useState(false);
+  useEffect(() => {
+    if (live === "live") {
+      setDown(false);
+      return;
+    }
+    const t = window.setTimeout(() => setDown(true), STREAM_GRACE_MS);
+    return () => window.clearTimeout(t);
+  }, [live]);
+  return down;
+}
+
+export function Home({ board, factory, metrics, error, live }: { board: Board | null; factory: Factory | null; metrics: unknown; error: string | null; live: Live }) {
   const model = useMemo(() => (board ? listModel(board, doneCountOf(factory)) : null), [board, factory]);
-  const floor = useMemo(() => (board && factory ? floorSvg(floorModel(board, factory, metrics)) : ""), [board, factory, metrics]);
+  const floor = useMemo(() => (board && factory ? floorModel(board, doneCountOf(factory) ?? 0, metrics as Metrics | null) : null), [board, factory, metrics]);
+  const streamDown = useStreamDown(live);
 
   if (error && !board) {
     return (
-      <div className="notice" role="alert">
-        <p className="m-0 mb-4">Could not read the factory: {error}</p>
-        <Button variant="outline" size="sm" onClick={() => location.reload()}>
-          Reload
-        </Button>
-      </div>
+      <section className="floor-wrap" aria-label="Factory floor">
+        <FloorError message={error} />
+      </section>
     );
   }
 
   return (
     <>
       <section className="floor-wrap" aria-label="Factory floor">
-        {/* floorSvg escapes every task and agent text it draws. */}
-        <div className="floor" dangerouslySetInnerHTML={{ __html: floor }} />
+        {error || streamDown ? (
+          <FloorError message={error ?? "live updates stopped"} />
+        ) : floor ? (
+          <Floor model={floor} taskHref={taskHref} />
+        ) : null}
       </section>
       <section className="list" aria-label="Tasks by status">
         {model && model.groups.length === 0 ? <p className="empty">Nothing on the line yet. Ask your agent to create a task.</p> : null}

@@ -284,7 +284,30 @@ The tinyfab ant is the logo and the tab icon. An empty board shows the ant and a
 start, and the live dot becomes a small bobbing ant while a task is being worked or checked (it
 stays still when the system asks for reduced motion).
 
-The factory floor draws the stations as one conveyor belt. Each agent station has an ant dressed for
+The home floor (`web/src/floor`) is one conveyor belt with a numbered column per station ("01 PLAN";
+a station with no role is "YOUR DESK") and a last "SHIPPED" column. Every open task is a crate with
+its number, linked to the task, oldest first, at most 3 per station and then one "+N" crate. Each
+station has an ant in a yellow hard hat, holding a tool for its role (planner: clipboard, builder:
+hammer, tester: checklist, reviewer: magnifying glass; any other role: none):
+
+- **Working** (an agent holds a claim there, or checks run): the tool moves and the agent's name sits
+  under the belt.
+- **Needs you** (a task there waits for your approval, or is blocked): the ant holds up a yellow YOU
+  sign. At your desk the booth's flag goes up yellow.
+- **Standing by** (only queued tasks): the ant stands still with its tool.
+- **Asleep** (nothing there): the ant sleeps on a crate, two z's fading in turn.
+
+The truck at the end carries the shipped count. The belt and its rollers move only while something
+is worked or checked. Each station label shows how many tasks passed there today ("02 BUILD · 4
+today") when `/api/metrics` has it (your desk records approvals, not attempts, so it shows none);
+streaks move to Metrics. On a phone the floor shows the station that needs you (or the busiest one),
+a sleeping ant and the truck, and fits the screen. When `/api/board` fails, or the live stream has
+been down for 10 seconds, the belt snaps, the ant looks puzzled, and a RELOAD lever reloads the
+page (it does nothing else). Under reduced motion it is a still frame, and nothing moves while the
+tab is hidden.
+
+The classic Factory page (`/classic/#/factory`) keeps its own floor until it moves over. It draws
+the stations as one conveyor belt. Each agent station has an ant dressed for
 its role (planner: clipboard, builder: hard hat and wrench, reviewer: magnifying glass, tester:
 flask; any other role: the plain hard-hat ant), with the name of the agent holding a claim there. An
 ant works while an agent holds a claim, shows "waiting for checks" while its task is checked, and

@@ -62,7 +62,7 @@ export function App() {
           </span>
         </header>
         <main aria-live="polite">
-          <Home board={board} factory={factory} metrics={metrics} error={error} />
+          <Home board={board} factory={factory} metrics={metrics} error={error} live={live} />
         </main>
       </div>
     </TooltipProvider>
