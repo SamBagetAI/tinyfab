@@ -240,13 +240,24 @@ Agents often cannot see their own token use, so tinyfab can measure it for Claud
 
 `http://127.0.0.1:4317/`, read-only and live. **Board**: a column per station, what needs you and
 what is blocked, each waiting task's recommendation. **Task**: the decision card, then every
-attempt, output, check grade and the timeline. **Factory**: the stations, checks, roles and versions.
+attempt, output, check grade and the timeline. **Factory**: a live factory floor, then the stations,
+checks, roles and versions.
 **Metrics**: time per station, first-try pass rate, check pass rates, failures by root cause, human
 touchpoints, and cost, measured and reported kept apart (see [Cost](#cost)).
 
 The tinyfab ant is the logo and the tab icon. An empty board shows the ant and a line on how to
 start, and the live dot becomes a small bobbing ant while a task is being worked or checked (it
 stays still when the system asks for reduced motion).
+
+The factory floor draws the stations as one conveyor belt. Each agent station has an ant dressed for
+its role (planner: clipboard, builder: hard hat and wrench, reviewer: magnifying glass, tester:
+flask; any other role: the plain hard-hat ant), with the name of the agent holding a claim there. An
+ant works while an agent holds a claim, shows "waiting for checks" while its task is checked, and
+naps otherwise; the belt only moves while something is worked or checked. Each human gate is a booth
+with a flag, raised when a task waits for you. Every task is a box at its station, linked to the task
+(blue band: being worked, red band: blocked, yellow: needs you), at most 6 per spot and then "+N
+more". Done tasks ride the truck at the end, counted from the store. It reads only recorded data
+(agents waiting for work are not recorded, so they nap) and redraws on every event.
 
 ## Develop
 
