@@ -1,7 +1,10 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
+import type { ServerNotification, ServerRequest } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { Engine, EngineError, FAILURE_CAUSES } from "../engine/engine.js";
 import { FactoryError } from "../factory/schema.js";
+import { MAX_WAIT_SECONDS, waitForWork } from "./wait.js";
 
 export const VERSION = "0.4.0";
 
@@ -9,6 +12,17 @@ export const VERSION = "0.4.0";
 export const HUMAN_TOOLS = ["task_approve", "task_reject", "task_unblock", "factory_update"] as const;
 
 type Result = { content: { type: "text"; text: string }[]; isError?: boolean };
+type ToolExtra = RequestHandlerExtra<ServerRequest, ServerNotification>;
+
+const waitSeconds = z
+  .number()
+  .int()
+  .min(0)
+  .max(MAX_WAIT_SECONDS)
+  .optional()
+  .describe(`Wait up to this many seconds (max ${MAX_WAIT_SECONDS}) for work to arrive; default 0 answers at once`);
+
+const waited = (seconds: number | undefined) => (seconds ? ` after waiting ${seconds} s` : "");
 
 function ok(value: unknown): Result {
   return { content: [{ type: "text", text: JSON.stringify(value, null, 2) }] };
@@ -39,6 +53,30 @@ export function createSessionServer(engine: Engine): McpServer {
     } catch (e) {
       return fail(e);
     }
+  };
+
+  /**
+   * Waits for work for up to `seconds`. While waiting, sends a progress notification every 15 s
+   * when the client sent a progress token, so clients that reset their timeout on progress keep
+   * the call open. Cancelling the call or closing the session ends the wait.
+   */
+  const waitFor = <T>(tryClaim: () => T | null, seconds: number | undefined, extra: ToolExtra) => {
+    const token = extra._meta?.progressToken;
+    return waitForWork(engine, tryClaim, {
+      seconds: seconds ?? 0,
+      signal: extra.signal,
+      onTick:
+        token === undefined
+          ? undefined
+          : (waitedSeconds) => {
+              extra
+                .sendNotification({
+                  method: "notifications/progress",
+                  params: { progressToken: token, progress: waitedSeconds, total: seconds, message: `Waiting for work (${waitedSeconds} s)` },
+                })
+                .catch(() => {});
+            },
+    });
   };
 
   server.registerTool(
@@ -128,10 +166,15 @@ export function createSessionServer(engine: Engine): McpServer {
     "task_claim",
     {
       description:
-        "Claims the next queued task for one of your roles. Returns the brief, station instructions, guides, required outputs, checks and feedback from earlier attempts. Returns null when there is nothing to do. Keep the lease alive with task_heartbeat on long work.",
-      inputSchema: { role: z.string() },
+        "Claims the next queued task for one of your roles. Returns the brief, station instructions, guides, required outputs, checks and feedback from earlier attempts. Returns null when there is nothing to do. Use wait_seconds to wait for work instead of polling. Keep the lease alive with task_heartbeat on long work.",
+      inputSchema: { role: z.string(), wait_seconds: waitSeconds },
     },
-    ({ role }) => run(() => engine.claim(needAgent(), role) ?? { task: null, message: `No queued task for role "${role}".` }),
+    ({ role, wait_seconds }, extra) =>
+      run(async () => {
+        const id = needAgent();
+        const claim = await waitFor(() => engine.claim(id, role), wait_seconds, extra);
+        return claim ?? { task: null, message: `No queued task for role "${role}"${waited(wait_seconds)}.` };
+      }),
   );
 
   server.registerTool(
@@ -173,10 +216,15 @@ export function createSessionServer(engine: Engine): McpServer {
     "check_claim",
     {
       description:
-        "For judge agents. Claims the next pending judge check for one of your roles: returns the brief, the rubric, the pass rule and the outputs to grade. You are never given work you produced. Returns null when there is nothing to grade.",
-      inputSchema: { role: z.string().optional().describe("Judge role to claim for; default: any of your roles") },
+        "For judge agents. Claims the next pending judge check for one of your roles: returns the brief, the rubric, the pass rule and the outputs to grade. You are never given work you produced. Returns null when there is nothing to grade. Use wait_seconds to wait for work instead of polling.",
+      inputSchema: { role: z.string().optional().describe("Judge role to claim for; default: any of your roles"), wait_seconds: waitSeconds },
     },
-    ({ role }) => run(() => engine.claimCheck(needAgent(), role) ?? { check: null, message: "No pending check for your roles." }),
+    ({ role, wait_seconds }, extra) =>
+      run(async () => {
+        const id = needAgent();
+        const claim = await waitFor(() => engine.claimCheck(id, role), wait_seconds, extra);
+        return claim ?? { check: null, message: `No pending check for your roles${waited(wait_seconds)}.` };
+      }),
   );
 
   server.registerTool(
