@@ -94,6 +94,9 @@ output, so builders do not paste it. It fails on an empty diff or one over 60000
 `gh run list` for runs on that exact commit and passes once all of them succeeded. A failed run
 fails the check with the run link and the tail of the failed steps' log, which goes back to the
 builder. It needs `gh` installed and signed in, and a workflow that runs on push to any branch.
+tinyfab's own `.github/workflows/ci.yml` runs once per commit: on push for its own branches, and on
+`pull_request` only for pull requests from forks, so a branch with an open pull request does not run
+CI twice (its pull_request run shows as skipped, which `ci.sh` accepts).
 `TINYFAB_CI_TIMEOUT_S` (default 1100) and `TINYFAB_CI_INTERVAL_S` (default 20) tune the wait; keep
 `timeout_s` on the check above the timeout. `TINYFAB_CI_GH` names the `gh` to run (default: `gh` on
 `PATH`). tinyfab only reads CI: it never pushes, starts runs or merges.
