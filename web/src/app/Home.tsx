@@ -81,19 +81,14 @@ function TaskRow({ row }: { row: Row }) {
       <span className="t">
         <span>{row.title}</span>
         {row.from ? <span className="from">from #{row.from}</span> : null}
+        {row.note ? <span className="note">{row.note}</span> : null}
+        {row.note && row.noteAt ? <NoteAge at={row.noteAt} /> : null}
       </span>
       <Track cells={row.track} />
       <span className={`state${needs ? " needs" : ""}`}>
         <span className="long">
           {row.state}
           {row.who ? <span className="who"> · {row.who}</span> : null}
-          {row.note ? (
-            <span className="who">
-              {" "}
-              · {row.note}
-              {row.noteAt ? <NoteAge at={row.noteAt} /> : null}
-            </span>
-          ) : null}
         </span>
         <span className="short">{row.short}</span>
       </span>
@@ -101,11 +96,15 @@ function TaskRow({ row }: { row: Row }) {
   );
 }
 
-/** "· 40s ago", ticking every 10 seconds so it moves between board updates. */
+/** "40s ago" after the progress note, ticking every 10 seconds so it moves between board updates. */
 function NoteAge({ at }: { at: string }) {
   const now = useNow(10_000);
   const words = ago(at, now);
-  return words ? <time dateTime={at}> · {words}</time> : null;
+  return words ? (
+    <time className="from" dateTime={at}>
+      {words}
+    </time>
+  ) : null;
 }
 
 function useNow(everyMs: number): number {
