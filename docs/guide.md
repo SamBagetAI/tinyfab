@@ -133,7 +133,9 @@ leave when approving reach the next agents as `human_notes`, and they win over t
 ## MCP tools
 
 Agents start with `agent_register` (a name and the roles it works; Claude Code sessions also pass
-`claude_session_id`, see [Cost](#cost)). Human actions are marked.
+`claude_session_id`, see [Cost](#cost)). Its result names the factory and its folder
+(`factory: { name, folder }`, also in `next`), so an agent notices when it reached the wrong server.
+`factory_describe` returns the same `name` and `folder`. Human actions are marked.
 
 | Tool | For |
 |---|---|

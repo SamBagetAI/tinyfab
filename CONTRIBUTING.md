@@ -25,6 +25,22 @@ Try the UI on made-up tasks:
 node scripts/demo.mjs /tmp/tf-demo && node dist/cli.js serve --dir /tmp/tf-demo
 ```
 
+## Calling tools from a shell
+
+`scripts/mcp-call.mjs` calls tinyfab tools without an agent. It never picks a server for you: pass
+`--url` (or set `TINYFAB_URL`), and add `--factory <name>` to stop before anything is registered when
+the server runs another factory. It prints the factory name and folder it reached first.
+
+```bash
+node dist/cli.js serve --dir /tmp/tf-demo --port 4399
+```
+
+```bash
+node scripts/mcp-call.mjs --url http://127.0.0.1:4399/mcp --factory content tester '[]' factory_describe '{}'
+```
+
+Run test calls against a temporary factory like this one, never the dogfood server on port 4317.
+
 ## A map of the code (optional)
 
 [graphify](https://github.com/Graphify-Labs/graphify) turns the repo into a graph you and your agent
