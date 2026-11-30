@@ -9,7 +9,7 @@ import { MAX_WAIT_SECONDS, waitForWork } from "./wait.js";
 export const VERSION = "0.4.0";
 
 /** Tools that act for a human. Keep them on "ask every time" in your agent. */
-export const HUMAN_TOOLS = ["task_approve", "task_reject", "task_unblock", "task_create_at", "factory_update"] as const;
+export const HUMAN_TOOLS = ["task_approve", "task_reject", "task_unblock", "task_create_at", "factory_update", "learning_accept", "learning_drop"] as const;
 
 type Result = { content: { type: "text"; text: string }[]; isError?: boolean };
 type ToolExtra = RequestHandlerExtra<ServerRequest, ServerNotification>;
@@ -379,7 +379,51 @@ export function createSessionServer(engine: Engine, opts: SessionOptions = {}): 
         "HUMAN ACTION. Only call this when the human user explicitly rejects this task. The note becomes feedback for the next attempt. Optionally send the task to another station.",
       inputSchema: { task_id: z.number().int(), note: z.string().min(1), send_to: z.string().optional() },
     },
-    ({ task_id, note, send_to }) => run(() => engine.reject(task_id, note, send_to, needAgent())),
+    ({ task_id, note, send_to }) =>
+      run(() => {
+        const task = engine.reject(task_id, note, send_to, needAgent());
+        const learning = engine.learnings({ task_id, state: "proposed", limit: 1 })[0];
+        return learning
+          ? { ...task, learning_proposed: learning, next: `Tell the human: learning ${learning.id} is proposed for "${learning.station}" ("${learning.text}"). They can accept or drop it.` }
+          : task;
+      }),
+  );
+
+  server.registerTool(
+    "learning_list",
+    {
+      description:
+        "Lists learnings: one-line lessons proposed from reject notes and failed reviews, for the station that did the work. state: proposed (waiting for a human), accepted (in learnings/<station>.md) or dropped.",
+      inputSchema: {
+        state: z.enum(["proposed", "accepted", "dropped"]).optional(),
+        station: z.string().optional(),
+        task_id: z.number().int().optional().describe("Only learnings this task gave the reason for"),
+        limit: z.number().int().positive().max(500).default(50),
+      },
+    },
+    (filter) => run(() => engine.learnings(filter)),
+  );
+
+  server.registerTool(
+    "learning_accept",
+    {
+      description:
+        "HUMAN ACTION. Only call this when the human user explicitly accepts this learning. Appends it as one line to learnings/<station>.md, which every later agent at that station reads with its guides. Pass `text` only with the human's own rewrite.",
+      inputSchema: {
+        learning_id: z.number().int(),
+        text: z.string().optional().describe("The human's rewrite of the line; leave out to keep the proposed text"),
+      },
+    },
+    ({ learning_id, text }) => run(() => engine.acceptLearning(learning_id, text, needAgent())),
+  );
+
+  server.registerTool(
+    "learning_drop",
+    {
+      description: "HUMAN ACTION. Only call this when the human user explicitly drops this learning. Nothing is written; the same reason may be proposed again later.",
+      inputSchema: { learning_id: z.number().int(), note: z.string().optional().describe("Why, in the human's words") },
+    },
+    ({ learning_id, note }) => run(() => engine.dropLearning(learning_id, note, needAgent())),
   );
 
   server.registerTool(

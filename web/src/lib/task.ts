@@ -2,6 +2,7 @@
 // decision first out. No DOM, no fetch, so it is tested on its own (test/web-task.test.ts).
 import { stateWords, taskTitle } from "./board";
 import { usd } from "./format";
+import type { Learning } from "./learnings";
 
 export interface ViewCheck {
   name: string;
@@ -53,6 +54,8 @@ export interface TaskView {
   };
   attempts: ViewAttempt[];
   approvals: { id?: number; station: string; decision: string; note?: string | null; at: string }[];
+  /** Learnings this task gave the reason for (a reject note, a failed review). */
+  learnings?: Learning[];
 }
 
 export interface Fact {

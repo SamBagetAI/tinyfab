@@ -162,7 +162,8 @@ large transcript never pauses the server for other agents.
 ## Gates and decision cards
 
 A human gate waits for `task_approve` or `task_reject`, which your agent relays when you say so.
-Keep those tools, `task_unblock`, `task_create_at` and `factory_update` on "ask every time" in your
+Keep those tools, `task_unblock`, `task_create_at`, `factory_update`, `learning_accept` and
+`learning_drop` on "ask every time" in your
 agent, so every human action is your click (`tinyfab mcp-config` prints the settings).
 
 In Gemini CLI the setting is a policy rule in `~/.gemini/policies/` (`tinyfab mcp-config gemini`
@@ -212,11 +213,43 @@ Agents start with `agent_register` (a name and the roles it works; Claude Code s
 | `task_claim`, `task_heartbeat`, `task_title`, `task_release`, `task_submit` | doing the work at a station (`task_claim` can wait for work, see below) |
 | `check_claim`, `check_report` | judging someone else's work (`check_claim` can wait too) |
 | `failure_tag` | saying why an attempt failed |
-| `task_approve`, `task_reject`, `task_unblock`, `task_create_at`, `factory_update` | human actions |
+| `learning_list` | reading proposed, accepted and dropped learnings (see Learnings below) |
+| `task_approve`, `task_reject`, `task_unblock`, `task_create_at`, `factory_update`, `learning_accept`, `learning_drop` | human actions |
 
-A claim returns the brief, the station instructions, the guides, the outputs of earlier stations
-(`upstream`, e.g. the approved plan), your notes (`human_notes`), the feedback from earlier
-attempts and `new_work`, a one-line reminder of how to file work found along the way.
+A claim returns the brief, the station instructions, the guides (with the station's accepted
+learnings, see below), the outputs of earlier stations (`upstream`, e.g. the approved plan), your
+notes (`human_notes`), the feedback from earlier attempts and `new_work`, a one-line reminder of how
+to file work found along the way.
+
+### Learnings
+
+A reason you give once should not be lost after the retry. When you reject a task (`task_reject`)
+or a judge fails one, tinyfab turns the reason into a proposed one-line learning for the station
+that did the work: for a reject, the station the task goes back to; for a failed judge, the station
+of the attempt. The text is the first plain line of your note or of the judge's comments, at most
+160 characters; no model writes it. Failed command checks (test output) and rejects that block a
+task make none.
+
+Proposals are short and never repeat: the same reason again (ignoring case and punctuation) adds
+to the open proposal's count, shown as "seen 3 times" with every task that gave it, and a reason
+already in the station's file is not proposed again.
+
+Nothing changes until you decide. A proposal shows on its task page (with the sentence to say, for
+example `accept learning 4`), on the Factory page under "Learnings waiting for you", and as a small
+"N learnings wait for you" link above the board. Tell your agent:
+
+- `learning_accept` (a human action): appends the line to `learnings/<station>.md` in the factory
+  folder, as `- <text> (task N, YYYY-MM-DD)`, creating the file with a heading when it is missing.
+  Pass `text` to keep your own wording instead of the proposed one.
+- `learning_drop` (a human action, with an optional note): closes it and writes nothing. The same
+  reason may be proposed again later.
+
+From then on every `task_claim` and `check_claim` at that station gets the file in its `guides`, so
+the worker follows the lesson and the reviewer checks it. Other stations do not get it. The file is
+yours: edit or delete lines by hand at any time; tinyfab reads it fresh on every claim. Each step is
+an event on the task that gave the reason: `learning_proposed`, `learning_seen_again`,
+`learning_accepted`, `learning_dropped`. `learning_list` (any agent) and `GET /api/learnings` list
+them; the task view and `task_get` carry the task's own under `learnings`.
 
 ### Task titles
 
@@ -262,7 +295,7 @@ Use the tinyfab MCP tools. Call agent_register with name "builder-1", roles ["bu
 claude_session_id set to the output of `echo $CLAUDE_CODE_SESSION_ID`. Then loop: call task_claim with role "builder" and wait_seconds 300. If it returns no task, claim
 again. If it returns a task, do the work as the station instructions say, call task_heartbeat with
 a short note at each step (for example "running tests"), then task_submit, then claim again. Never call task_approve, task_reject, task_unblock,
-task_create_at or factory_update.
+task_create_at, factory_update, learning_accept or learning_drop.
 ```
 
 For the reviewer, use `check_claim` with `wait_seconds: 300` and `check_report` instead.
@@ -379,7 +412,10 @@ its state in words and its checks, with no tag and no command. Everything else s
 "Plan, brief and history" row: the rest of the decision card, the plan, the brief, feedback,
 attempts (one line each with cost), checks, approvals and notes, and linked tasks, each closed with a
 one-line summary. Long text shows its first lines and "show all"; a log shows its last 12 lines,
-repeated lines grouped as "×3", and "show all" for the rest. The page refreshes on live events.
+repeated lines grouped as "×3", and "show all" for the rest. When a reject or a failed review of this
+task proposed a learning, a "Learnings from this task" block sits under the decision: the line, its
+station, how often it was seen, and the sentence to say (`accept learning N`) with a COPY button.
+The page refreshes on live events.
 
 **Metrics** leads with three numbers: tasks shipped in the last 7 days, the share of station visits
 whose first attempt passed, and the measured cost (or the reported cost, labelled so, when nothing
@@ -395,7 +431,9 @@ outputs and checks ("by tinyfab" for an output a check writes, like the diff; "c
 role and pass rule; "hidden" for a holdout, never its files). At its foot, where work goes next:
 "passes: test", "fails 4 times: back to plan", "you approve: shipped", "you reject: back to test".
 Human steps are **Your desk**, tinted yellow, and the line ends at **Shipped**. Under the cards: the factory.yaml version and when it changed, the number of roles,
-and what tinyfab never does. The versions open from a closed row.
+and what tinyfab never does. Then, when there are any, one line per station with its waiting
+learnings and how many lines its `learnings/<station>.md` holds, and "Learnings waiting for you",
+each with its sentence to copy (see [Learnings](#learnings)). The versions open from a closed row.
 
 The UI is React and shadcn/ui, in `web/`, with hash routes (`#/`, `#/metrics`, `#/factory`,
 `#/task/<id>`): Schibsted Grotesk for words and JetBrains Mono for numbers, ids and labels, both

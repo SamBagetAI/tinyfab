@@ -184,6 +184,13 @@ table.data .num { font-family: var(--mono); font-size: 13px; text-align: right; 
 .fx-st .rules { margin-top: auto; padding-top: 16px; }
 .fx-st .rules li { display: block; padding: 4px 0; font: 400 11px/1.5 var(--mono); color: var(--ink-2); }
 .fx-meta { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 24px 0; font: 400 12px var(--mono); color: var(--ink-3); }
+.fx-learned { margin: 0 0 16px; padding: 0; list-style: none; font: 400 12px/1.8 var(--mono); color: var(--ink-2); }
+.learnings { margin: 24px 0 8px; }
+.learnings h2 { margin: 0 0 8px; font: 600 11px var(--mono); letter-spacing: 0.14em; text-transform: uppercase; }
+.learning { padding: 12px 0; border-top: 1px solid var(--rule); }
+.learning-text { margin: 0; }
+.learning-meta { margin: 4px 0 8px; font: 400 12px var(--mono); color: var(--ink-3); }
+.board-learnings { margin: 0; padding: 16px 32px 0; font: 400 13px var(--mono); }
 .version { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto auto; gap: 16px; align-items: center; min-height: 40px; padding: 0 8px; border-top: 1px solid var(--rule); font-size: 13px; }
 .version .num { font: 400 12px var(--mono); color: var(--ink-2); }
 

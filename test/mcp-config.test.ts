@@ -5,7 +5,7 @@ describe("tinyfab mcp-config", () => {
   it("keeps task_create_at on ask with the other human actions", () => {
     for (const client of ["claude", "codex", "gemini"]) {
       const out = mcpConfig(client, 4317);
-      for (const tool of ["task_approve", "task_reject", "task_unblock", "task_create_at", "factory_update"]) expect(out).toContain(tool);
+      for (const tool of ["task_approve", "task_reject", "task_unblock", "task_create_at", "factory_update", "learning_accept", "learning_drop"]) expect(out).toContain(tool);
     }
     expect(mcpConfig("claude", 4317)).toContain('"mcp__tinyfab__task_create_at"');
   });
@@ -17,7 +17,7 @@ describe("tinyfab mcp-config", () => {
     expect(out).not.toMatch(/mcp add[^\n]*--trust/);
     expect(out).toContain("~/.gemini/policies/tinyfab.toml");
     expect(out).toContain('mcpName = "tinyfab"');
-    expect(out).toContain('toolName = ["task_approve", "task_reject", "task_unblock", "task_create_at", "factory_update"]');
+    expect(out).toContain('toolName = ["task_approve", "task_reject", "task_unblock", "task_create_at", "factory_update", "learning_accept", "learning_drop"]');
     expect(out).toContain('decision = "ask_user"');
     // Above Gemini CLI's own "always allow" and trusted-server rules, which sit lower in its user tier.
     expect(out).toContain("priority = 999");

@@ -94,6 +94,22 @@ CREATE TABLE IF NOT EXISTS factory_versions (
   content TEXT NOT NULL,
   reason TEXT
 );
+CREATE TABLE IF NOT EXISTS learnings (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  station TEXT NOT NULL,
+  text TEXT NOT NULL,
+  norm TEXT NOT NULL,
+  state TEXT NOT NULL,
+  source TEXT NOT NULL,
+  task_id INTEGER NOT NULL REFERENCES tasks(id),
+  seen INTEGER NOT NULL DEFAULT 1,
+  task_ids_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  decided_at TEXT,
+  decided_by TEXT,
+  note TEXT
+);
+CREATE INDEX IF NOT EXISTS learnings_open ON learnings(state, station, norm);
 `;
 
 export type Db = DatabaseSync;
