@@ -18,7 +18,7 @@ Usage:
   tinyfab serve [--port ${DEFAULT_PORT}]             start the MCP server (and status page)
   tinyfab validate                          check factory.yaml
   tinyfab status                            print task counts per station (server running or not)
-  tinyfab mcp-config [claude|codex]         print how to connect an agent
+  tinyfab mcp-config [claude|codex|gemini]  print how to connect an agent
 
 Options:
   --dir <path>   project folder (default: current folder)
@@ -176,6 +176,21 @@ export function mcpConfig(client: string, port: number): string {
 url = "${url}"
 
 # Keep human actions manual: ${HUMAN_TOOLS.join(", ")} should always need your approval.`;
+  }
+  if (client === "gemini") {
+    const names = HUMAN_TOOLS.map((t) => `"${t}"`).join(", ");
+    return `# Connect Gemini CLI (run in your project). Do not add --trust: it skips every approval.
+gemini mcp add --transport http tinyfab ${url}
+
+# Keep human actions on "ask" (~/.gemini/policies/tinyfab.toml):
+[[rule]]
+mcpName = "tinyfab"
+toolName = [${names}]
+decision = "ask_user"
+priority = 999
+
+# When Gemini asks about one of these, allow it once. "Always allow" (for the tool or for the
+# server) lasts for the session and skips the rule.`;
   }
   return `# Connect Claude Code (run in your project):
 claude mcp add --transport http tinyfab ${url}

@@ -322,7 +322,7 @@ Light only. Every page works at 375 px.
 npx tinyfab init [--template content|dev|blank]   # writes factory.yaml + guides + rubrics
 npx tinyfab serve [--port 4317]                    # MCP server + UI
 npx tinyfab validate                               # checks factory.yaml
-npx tinyfab mcp-config [claude|codex]              # prints the snippet to connect an agent
+npx tinyfab mcp-config [claude|codex|gemini]       # prints the snippet to connect an agent
 ```
 
 ## 10. Milestones

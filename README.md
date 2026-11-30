@@ -34,7 +34,7 @@ tinyfab runs the checks, sends failures back with feedback, and stops at your ga
 npm install -g github:SamBagetAI/tinyfab
 tinyfab init --template content   # or: dev (issue to tested branch), blank
 tinyfab serve                     # MCP at /mcp, UI at http://127.0.0.1:4317
-tinyfab mcp-config                # how to connect Claude Code (or: mcp-config codex)
+tinyfab mcp-config                # how to connect Claude Code (or: mcp-config codex, mcp-config gemini)
 ```
 
 Needs Node 22.13 or later. Everything stays in the project folder, in `.tinyfab/`.

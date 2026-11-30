@@ -20,7 +20,7 @@ tinyfab serve                              # MCP at http://127.0.0.1:4317/mcp, U
 | `tinyfab serve [--port 4317]` | Runs the MCP server and the UI, for this machine only. |
 | `tinyfab validate` | Checks `factory.yaml` and says what is wrong in plain words. |
 | `tinyfab status` | Prints the board. Reads only: safe next to a running server, and waits up to 2 seconds if the server is busy writing. It never changes the database file. With no server running it also creates no files on Node 22.15 or later (on Node 22.13 and 22.14, SQLite may leave an empty `tinyfab.db-wal`); with one running, SQLite may update its shared-memory file (`tinyfab.db-shm`), which is normal. |
-| `tinyfab mcp-config [claude\|codex]` | Prints how to connect an agent and keep human actions on "ask". |
+| `tinyfab mcp-config [claude\|codex\|gemini]` | Prints how to connect an agent and keep human actions on "ask". |
 
 All commands take `--dir <folder>`. Everything tinyfab keeps lives in that folder: the database in
 `.tinyfab/tinyfab.db` and every output as a plain file in `.tinyfab/tasks/<task>/<station>/<n>/`.
@@ -140,6 +140,11 @@ A human gate waits for `task_approve` or `task_reject`, which your agent relays 
 Keep those tools, `task_unblock`, `task_create_at` and `factory_update` on "ask every time" in your
 agent, so every human action is your click (`tinyfab mcp-config` prints the settings).
 
+In Gemini CLI the setting is a policy rule in `~/.gemini/policies/` (`tinyfab mcp-config gemini`
+prints it). Two things get past it: a server added with `--trust`, and an "always allow" answer (for
+the tool or for the whole server), which lasts for the session. So add tinyfab without `--trust`, and
+allow each human action once.
+
 Agents can only create tasks at the first station, so every new task meets your first gate.
 `task_create` with any other station is refused. To place a task further down the line (for example
 straight at `build` when the plan is already settled), ask your agent to use `task_create_at`: it is
@@ -243,7 +248,8 @@ For the reviewer, use `check_claim` with `wait_seconds: 300` and `check_report` 
   notification every 15 s while waiting when the client asks for progress, which keeps clients that
   reset their timeout on progress happy. Claude Code waits long for MCP calls by default; if yours
   cuts them earlier, raise the `MCP_TOOL_TIMEOUT` environment variable (milliseconds) or set
-  `"timeout": 600000` on the tinyfab server in `.mcp.json`.
+  `"timeout": 600000` on the tinyfab server in `.mcp.json`. Gemini CLI waits 10 minutes by default
+  (`timeout` on the server in its `settings.json`).
 - Cancelling the call or closing the session ends the wait and leaves nothing behind.
 
 ### When a session ends while it holds work
