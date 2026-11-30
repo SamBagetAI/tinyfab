@@ -43,6 +43,13 @@ All commands take `--dir <folder>`. Everything tinyfab keeps lives in that folde
 runs: it reloads, and an invalid edit is refused with the reason while the running version stays.
 Every version is kept (Factory page in the UI).
 
+Work in flight survives an edit. A judge check that waits or is being graded follows its name: if
+you add a check before it, it is still found (a `check_moved` event). If you remove or rename it,
+the waiting check is skipped (`check_skipped`), never blocking the checks after it, and the task goes
+back to its station with a note to submit again, without using a retry. A reload picks up
+`factory.yaml`, not new tinyfab code: after upgrading tinyfab, run `npm run build` and restart
+`tinyfab serve`.
+
 ```yaml
 version: 1
 name: content

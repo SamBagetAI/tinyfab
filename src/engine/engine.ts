@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync, existsSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import type { Db } from "../store/db.js";
-import { DECISION_OUTPUT, DECISION_SECTIONS, type Factory, type Station, expandHome, looksLikePath, parseFactory, parsePassRule } from "../factory/schema.js";
+import { DECISION_OUTPUT, DECISION_SECTIONS, type Check, type Factory, type Station, expandHome, looksLikePath, parseFactory, parsePassRule } from "../factory/schema.js";
 import { runCommand } from "./checks.js";
 import { computeMetrics } from "./metrics.js";
 import { priceUsage } from "./pricing.js";
@@ -471,22 +471,25 @@ export class Engine {
     if (role && !agent.roles.includes(role)) throw new EngineError(`Agent "${agent.name}" did not register role "${role}"`);
     const roles = role ? [role] : agent.roles;
     if (!roles.length) throw new EngineError("Register with a judge role (see factory_describe) to grade work.");
-    const row = this.db
-      .prepare(
-        `SELECT c.id, c.attempt_id, c.name, c.role, c.idx, a.task_id, a.station, a.n, a.outputs_index_json, a.evidence_json
-         FROM checks c JOIN attempts a ON a.id = c.attempt_id JOIN agents ag ON ag.id = a.agent_id
-         WHERE c.status = 'pending' AND c.role IN (${roles.map(() => "?").join(",")})
-           AND a.agent_id != ? AND ag.name != ?
-         ORDER BY c.id LIMIT 1`,
-      )
-      .get(...roles, agent.id, agent.name) as
-      | { id: number; attempt_id: number; name: string; role: string; idx: number; task_id: number; station: string; n: number; outputs_index_json: string | null; evidence_json: string | null }
-      | undefined;
+    const next = this.db.prepare(
+      `SELECT c.id, c.attempt_id, c.name, c.role, c.idx, a.task_id, a.station, a.n, a.outputs_index_json, a.evidence_json
+       FROM checks c JOIN attempts a ON a.id = c.attempt_id JOIN agents ag ON ag.id = a.agent_id
+       WHERE c.status = 'pending' AND c.role IN (${roles.map(() => "?").join(",")})
+         AND a.agent_id != ? AND ag.name != ?
+       ORDER BY c.id LIMIT 1`,
+    );
+    type Pending = { id: number; attempt_id: number; name: string; role: string; idx: number; task_id: number; station: string; n: number; outputs_index_json: string | null; evidence_json: string | null };
+    // A pending check that the factory no longer has is skipped (resolveJudge writes why), so one
+    // stale row never blocks the next ones.
+    let row: Pending | undefined;
+    let resolved: ReturnType<Engine["resolveJudge"]> = null;
+    while (!resolved) {
+      row = next.get(...roles, agent.id, agent.name) as Pending | undefined;
+      if (!row) return null;
+      resolved = this.resolveJudge(row);
+    }
     if (!row) return null;
-
-    const station = this.station(row.station);
-    const check = station.checks[row.idx];
-    if (!check || check.type !== "judge") throw new EngineError(`Check ${row.id} no longer matches the factory definition`);
+    const { station, check } = resolved;
     const lease = this.leaseUntil(station);
     this.db.prepare("UPDATE checks SET status = 'claimed', run_by = ?, lease_until = ?, claimed_at = ? WHERE id = ?").run(agent.id, lease, this.ts(), row.id);
     this.event(row.task_id, "check_claimed", `agent:${agent.name}`, { check: row.name, check_id: row.id, attempt_id: row.attempt_id });
@@ -514,6 +517,45 @@ export class Engine {
     };
   }
 
+  /**
+   * Finds the station's judge check for a stored check row. The row keeps the position the check had
+   * when it was queued; after a factory reload that position may hold another check, so the judge is
+   * looked up by name. A judge found at a new position updates the row (`check_moved` event). When the
+   * station or the judge is gone, the row is skipped (`check_skipped`) and the task goes back to its
+   * station for a new submit, without using a retry; the caller gets null.
+   */
+  private resolveJudge(row: { id: number; attempt_id: number; name: string; idx: number; task_id: number; station: string }): { station: Station; check: Extract<Check, { type: "judge" }>; idx: number } | null {
+    const station = this.factory.stations.find((s) => s.id === row.station);
+    const isMine = (c: Check | undefined): c is Extract<Check, { type: "judge" }> => c?.type === "judge" && c.name === row.name;
+    if (station) {
+      if (isMine(station.checks[row.idx])) return { station, check: station.checks[row.idx] as Extract<Check, { type: "judge" }>, idx: row.idx };
+      const idx = station.checks.findIndex(isMine);
+      if (idx >= 0) {
+        this.db.prepare("UPDATE checks SET idx = ? WHERE id = ?").run(idx, row.id);
+        this.event(row.task_id, "check_moved", "system", { check: row.name, check_id: row.id, from: row.idx, to: idx });
+        return { station, check: station.checks[idx] as Extract<Check, { type: "judge" }>, idx };
+      }
+    }
+    this.db.prepare("UPDATE checks SET status = 'skipped', lease_until = NULL, ended_at = ?, output = ? WHERE id = ?").run(this.ts(), "No longer in the factory.", row.id);
+    this.event(row.task_id, "check_skipped", "system", {
+      check: row.name,
+      check_id: row.id,
+      reason: station ? "no longer in the factory" : `station "${row.station}" is no longer in the factory`,
+    });
+    const task = this.task(row.task_id);
+    // Moving tasks off a removed station is for a person; here only the row is closed.
+    if (station && task.state === "checking" && task.station === station.id) {
+      this.db.prepare("UPDATE tasks SET station_attempts = MAX(station_attempts - 1, 0) WHERE id = ?").run(row.task_id);
+      this.setState(
+        row.task_id,
+        "queued",
+        `The factory changed while this attempt waited for check "${row.name}", which no longer exists. Submit again.`,
+      );
+      this.event(row.task_id, "task_requeued", "system", { reason: "check_removed", check: row.name, attempt_id: row.attempt_id });
+    }
+    return null;
+  }
+
   /** Records a judge's score. A pass resumes the remaining checks; a fail sends feedback to the worker. */
   async reportCheck(agentId: string, checkId: number, score: number, comments: string) {
     this.sweep();
@@ -525,9 +567,16 @@ export class Engine {
       .get(checkId) as { id: number; attempt_id: number; name: string; status: string; run_by: string | null; idx: number; task_id: number; station: string; n: number } | undefined;
     if (!row) throw new EngineError(`Unknown check ${checkId}`);
     if (row.status !== "claimed" || row.run_by !== agent.id) throw new EngineError(`Check ${checkId} is not claimed by you (status: ${row.status}). Its lease may have expired; claim again.`);
-    const station = this.station(row.station);
-    const check = station.checks[row.idx];
-    if (!check || check.type !== "judge") throw new EngineError(`Check ${checkId} no longer matches the factory definition`);
+    const resolved = this.resolveJudge(row);
+    if (!resolved) {
+      // The factory dropped this judge while it was being graded: nothing to grade against.
+      return {
+        check: { id: checkId, name: row.name, status: "skipped" as const, score: null },
+        message: `Check "${row.name}" is no longer in the factory, so this report was not recorded. The task went back to its station for a new submit.`,
+        task: this.task(row.task_id),
+      };
+    }
+    const { station, check, idx } = resolved;
     const passed = parsePassRule(check.pass)!(score);
     const status = passed ? "passed" : "failed";
     this.db
@@ -540,7 +589,7 @@ export class Engine {
       this.failAttempt(row.task_id, row.attempt_id, station, `Check "${row.name}" failed on attempt ${row.n} (score ${score}, needs ${check.pass}):\n${comments}`);
       return { check: { id: checkId, name: row.name, status, score }, task: this.task(row.task_id) };
     }
-    const run = await this.runChecks(row.task_id, row.attempt_id, row.idx + 1);
+    const run = await this.runChecks(row.task_id, row.attempt_id, idx + 1);
     return { check: { id: checkId, name: row.name, status, score }, ...run, task: this.task(row.task_id) };
   }
 
