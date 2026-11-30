@@ -1,9 +1,9 @@
-import { appendFileSync, cpSync, existsSync, readFileSync, readdirSync, statSync, watch } from "node:fs";
+import { appendFileSync, cpSync, existsSync, readFileSync, readdirSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Engine } from "./engine/engine.js";
 import { FactoryError, loadFactory, parseFactory } from "./factory/schema.js";
-import { startServer } from "./http.js";
+import { startServer, type RunningServer } from "./http.js";
 import { HUMAN_TOOLS, VERSION } from "./mcp/server.js";
 import { openDb, openDbReadOnly } from "./store/db.js";
 import { statusText } from "./status.js";
@@ -15,7 +15,7 @@ const HELP = `tinyfab ${VERSION}: run your own factory, with your agents over MC
 
 Usage:
   tinyfab init [--template content|dev|blank]   write factory.yaml and starter files here
-  tinyfab serve [--port ${DEFAULT_PORT}]             start the MCP server (and status page)
+  tinyfab serve [--port <n>] [--idle <min>]  start the MCP server and the board (port ${DEFAULT_PORT}, or the next free one)
   tinyfab validate                          check factory.yaml
   tinyfab status                            print task counts per station (server running or not)
   tinyfab mcp-config [claude|codex|gemini]  print how to connect an agent
@@ -40,7 +40,10 @@ export async function main(argv: string[]): Promise<number> {
         console.log(status(root));
         return 0;
       case "serve":
-        return await serve(root, Number(opts.port ?? DEFAULT_PORT));
+        return await serve(root, {
+          port: opts.port === undefined ? undefined : Number(opts.port),
+          idleMinutes: opts.idle === undefined ? undefined : Number(opts.idle),
+        });
       case "mcp-config":
         console.log(mcpConfig(String(opts._[0] ?? "claude"), Number(opts.port ?? DEFAULT_PORT)));
         return 0;
@@ -111,29 +114,122 @@ export function status(root: string): string {
   }
 }
 
-async function serve(root: string, port: number): Promise<number> {
+/** Ports `serve` tries in order when no --port is given. */
+export const PORT_RANGE: readonly number[] = Array.from({ length: 20 }, (_, i) => DEFAULT_PORT + i);
+
+/** What a running `serve` writes to .tinyfab/server.json, so `tinyfab connect` can find it. */
+export interface ServerInfo {
+  port: number;
+  pid: number;
+  version: string;
+  root: string;
+  started_at: string;
+}
+
+export function serverInfoPath(root: string): string {
+  return join(root, ".tinyfab", "server.json");
+}
+
+export interface ServeOptions {
+  /** Use exactly this port (0: any free port). Without it, the first free port of PORT_RANGE. */
+  port?: number;
+  /** Stop after this many minutes with no MCP session, no event stream and no check running. */
+  idleMinutes?: number;
+}
+
+export interface Serving {
+  port: number;
+  factoryName: string;
+  stations: number;
+  resumed: number[];
+  /** Resolves when the server stopped, by stop() or by the idle timer. */
+  stopped: Promise<void>;
+  stop(): Promise<void>;
+}
+
+/** Starts the server for a project folder and writes .tinyfab/server.json. */
+export async function startServe(root: string, opts: ServeOptions = {}): Promise<Serving> {
   const factory = loadFactory(root);
   const db = openDb(join(root, ".tinyfab", "tinyfab.db"));
   const engine = new Engine({ root, factory, db });
   engine.recordFactoryVersion(readFileSync(join(root, "factory.yaml"), "utf8"), "changed on disk");
-  const running = await startServer(engine, port);
+  let running: RunningServer;
+  try {
+    running = await listenOnFreePort(engine, opts.port);
+  } catch (e) {
+    db.close();
+    throw e;
+  }
   const stopWatch = watchFactory(root, engine);
   // Tasks left in "checking" when the server last stopped: run their remaining checks.
   const resumed = engine.resumeChecks();
-  const url = `http://127.0.0.1:${running.port}`;
-  console.log(`tinyfab ${VERSION}: factory "${factory.name}" (${factory.stations.length} stations)`);
+  const info: ServerInfo = { port: running.port, pid: process.pid, version: VERSION, root: resolve(root), started_at: new Date().toISOString() };
+  writeFileSync(serverInfoPath(root), JSON.stringify(info, null, 2) + "\n");
+
+  let idleTimer: NodeJS.Timeout | undefined;
+  let stopping: Promise<void> | undefined;
+  let resolveStopped!: () => void;
+  const stopped = new Promise<void>((r) => (resolveStopped = r));
+  const stop = () =>
+    (stopping ??= (async () => {
+      clearInterval(idleTimer);
+      stopWatch();
+      await running.close();
+      db.close();
+      removeServerInfo(root, process.pid);
+      resolveStopped();
+    })());
+
+  if (opts.idleMinutes !== undefined && opts.idleMinutes > 0) {
+    const windowMs = opts.idleMinutes * 60_000;
+    let idleSince = Date.now();
+    idleTimer = setInterval(() => {
+      if (!running.isIdle()) idleSince = Date.now();
+      else if (Date.now() - idleSince >= windowMs) void stop();
+    }, Math.min(15_000, Math.max(50, windowMs / 4)));
+  }
+  return { port: running.port, factoryName: factory.name, stations: factory.stations.length, resumed: resumed.tasks, stopped, stop };
+}
+
+/** Listens on the forced port, or on the first free port of PORT_RANGE. */
+async function listenOnFreePort(engine: Engine, port: number | undefined): Promise<RunningServer> {
+  if (port !== undefined) return startServer(engine, port);
+  for (const p of PORT_RANGE) {
+    try {
+      return await startServer(engine, p);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EADDRINUSE") throw e;
+    }
+  }
+  throw new Error(`Ports ${PORT_RANGE[0]} to ${PORT_RANGE.at(-1)} are all in use. Pass --port <n> to pick one.`);
+}
+
+/** Removes server.json when it is still the one this process wrote. */
+function removeServerInfo(root: string, pid: number) {
+  try {
+    const info = JSON.parse(readFileSync(serverInfoPath(root), "utf8")) as ServerInfo;
+    if (info.pid === pid) rmSync(serverInfoPath(root), { force: true });
+  } catch {
+    // already gone or unreadable: nothing to clean
+  }
+}
+
+async function serve(root: string, opts: ServeOptions): Promise<number> {
+  const s = await startServe(root, opts);
+  const url = `http://127.0.0.1:${s.port}`;
+  console.log(`tinyfab ${VERSION}: factory "${s.factoryName}" (${s.stations} stations)`);
   console.log(`  MCP     ${url}/mcp`);
   console.log(`  UI      ${url}/`);
   console.log(`\nKeep ${HUMAN_TOOLS.join(", ")} on "ask every time" in your agent, so each approval is a human click.`);
   console.log(`Run "tinyfab mcp-config" to see how. Ctrl+C to stop.`);
-  if (resumed.tasks.length) console.log(`Resuming checks of task(s) ${resumed.tasks.join(", ")} left in "checking".`);
-  await new Promise<void>((r) => {
-    process.once("SIGINT", r);
-    process.once("SIGTERM", r);
-  });
-  stopWatch();
-  await running.close();
-  db.close();
+  if (opts.idleMinutes) console.log(`Stops by itself after ${opts.idleMinutes} min with no session, no open board and no check running.`);
+  if (s.resumed.length) console.log(`Resuming checks of task(s) ${s.resumed.join(", ")} left in "checking".`);
+  const onSignal = () => void s.stop();
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
+  await s.stopped;
+  process.off("SIGINT", onSignal);
+  process.off("SIGTERM", onSignal);
   return 0;
 }
 
