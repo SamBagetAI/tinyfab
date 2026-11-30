@@ -7,8 +7,8 @@ export const INK = "#141414";
 const BODY = "#5b3a29";
 const HEAD = "#6d4633";
 export const HAT = "#fab219";
-export const PAPER = "#fbfaf6";
-export const BELT = "#e4dfd2";
+export const PAPER = "#ffffff";
+export const BELT = "#e6e6e6";
 const CRATE = "#e9d6a6";
 
 const anim = (motion: boolean, cls: string) => (motion ? cls : undefined);

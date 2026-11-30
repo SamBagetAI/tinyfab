@@ -350,7 +350,8 @@ and what tinyfab never does. The versions open from a closed row.
 The UI is React and shadcn/ui, in `web/`, with hash routes (`#/`, `#/metrics`, `#/factory`,
 `#/task/<id>`): Schibsted Grotesk for words and JetBrains Mono for numbers, ids and labels, both
 shipped in the package (nothing loads from the internet), square corners, hairline rules, and safety
-yellow only for what needs you. It is light only (paper and ink, whatever the system's color scheme)
+yellow only for what needs you. It is light only (near-white surfaces, grey hairlines and black ink,
+whatever the system's color scheme)
 and stops moving under reduced motion. On a phone, tables become stacked rows, station cards stack,
 and every link and button is at least 44 px tall. The classic UI is still served at `/classic/`, but
 nothing links to it any more.

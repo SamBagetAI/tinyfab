@@ -10,7 +10,7 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default: "bg-ink text-paper hover:bg-ink-2",
-        needs: "bg-hat text-[#141414] hover:brightness-95",
+        needs: "bg-hat text-ink hover:brightness-95",
         outline: "border border-edge bg-transparent text-ink hover:bg-ink/5",
         ghost: "bg-transparent text-ink-2 hover:text-ink hover:bg-ink/5",
       },
