@@ -201,7 +201,7 @@ describe("read-only UI server", () => {
     running = await startServer(e, 0);
 
     const c = await get(`/api/tasks/${child.id}`).then((r) => r.json());
-    expect(c.found_in).toEqual({ id: parent.id, brief: "Post about factories", state: "queued" });
+    expect(c.found_in).toEqual({ id: parent.id, brief: "Post about factories", title: null, state: "queued" });
     const p = await get(`/api/tasks/${parent.id}`).then((r) => r.json());
     expect(p.follow_ups).toMatchObject([{ id: child.id, station: "brief", state: "awaiting_approval" }]);
     expect(p.trace.at(-1)).toMatchObject({ type: "follow_up_filed", payload: { task: child.id } });

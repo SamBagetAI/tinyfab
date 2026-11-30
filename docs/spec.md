@@ -253,11 +253,12 @@ One local server process serves MCP (Streamable HTTP on `127.0.0.1`) and the UI.
 | `agent_register(name, roles[], claude_session_id?)` | agent | Opens a session; returns an agent id used in every later call. Claude Code sessions may pass their own session id so tinyfab measures their cost |
 | `factory_describe()` | any | Stations, roles, checks (holdout details hidden), current counts |
 | `factory_update(patch, reason)` | any | Proposes an edit to `factory.yaml`; validated, written, logged as an event |
-| `task_create(brief, station?, priority?, found_in?)` | any | Adds a task at the first station; any other `station` is refused, so every new task meets the first gate. `found_in` links work found while doing another task |
-| `task_create_at(brief, station, note?, priority?)` | human via agent | Adds a task at any station, past earlier gates |
+| `task_create(brief, station?, priority?, found_in?, title?)` | any | Adds a task at the first station; any other `station` is refused, so every new task meets the first gate. `found_in` links work found while doing another task. `title` is a short plain title (one line, max 80 chars) |
+| `task_create_at(brief, station, note?, priority?, title?)` | human via agent | Adds a task at any station, past earlier gates |
 | `task_list(filter)` | any | Tasks by station, state, role |
 | `task_claim(role, wait_seconds?)` | agent | Claims the next queued task its role can work; returns task, station instructions, guides, previous attempts and failure feedback. With `wait_seconds` (max 300) the call waits for work instead of returning null; the lease starts when the task is handed over |
 | `task_heartbeat(task_id, note?)` | agent | Renews the lease. A short `note` (max 200 chars) is recorded as a `task_progress` event and shown on the working row of the board |
+| `task_title(task_id, title)` | agent | Sets or clears (empty) the title of a task the agent holds; recorded as a `task_titled` event with the old and new title |
 | `task_release(task_id, reason)` | agent | Gives the task back to the queue |
 | `task_submit(task_id, outputs, evidence?, cost?)` | agent | Ends the attempt; tinyfab runs the station checks |
 | `check_claim(role?, wait_seconds?)` | agent | Claims a pending judge check it is allowed to run (never its own work); can wait for one like `task_claim` |
@@ -279,7 +280,7 @@ One local server process serves MCP (Streamable HTTP on `127.0.0.1`) and the UI.
 
 ## 7. Data model (SQLite)
 
-- `tasks` (id, brief, station, state, priority, created_at, updated_at, found_in: the task this work was found in, or null)
+- `tasks` (id, brief, station, state, priority, created_at, updated_at, found_in: the task this work was found in, or null; title: a short plain title, or null on old tasks, which then show the brief's first line)
 - `attempts` (id, task_id, station, agent_id, started_at, ended_at, outputs_index_json, evidence_json, cost_usd, tokens_in, tokens_out, measured_usd, measured_tokens_json, measured_note)
 
 Outputs are stored as plain files, SQLite keeps only the index:

@@ -2,7 +2,7 @@
 // from /api/factory and the optional /api/metrics in, one column per agent station, then one
 // YOUR DESK, then "shipped" out. No DOM, no fetch, so it is tested on its own
 // (test/web-floor.test.ts). It shows only what the store recorded: no made-up activity.
-import type { Board, BoardTask } from "@/lib/board";
+import { taskTitle, type Board, type BoardTask } from "@/lib/board";
 
 /** Crates drawn per column, oldest first. Beyond that, one "+N" crate. */
 export const MAX_CRATES = 3;
@@ -23,6 +23,8 @@ export interface Crate {
   id: number;
   state: string;
   brief: string;
+  /** What the crate says it is: the task's title, or the brief's first line on old tasks. */
+  title: string;
   /** The station the task is at: at your desk, crates come from every gate. */
   station: string;
 }
@@ -75,7 +77,7 @@ function oldestFirst(a: BoardTask, b: BoardTask): number {
   return ta === tb ? a.id - b.id : ta < tb ? -1 : 1;
 }
 
-const crate = (t: BoardTask): Crate => ({ id: t.id, state: t.state, brief: t.brief ?? "", station: t.station });
+const crate = (t: BoardTask): Crate => ({ id: t.id, state: t.state, brief: t.brief ?? "", title: taskTitle({ title: t.title, brief: t.brief ?? "" }).title, station: t.station });
 
 export function floorModel(board: Board | null | undefined, shipped = 0, metrics?: Metrics | null, max = MAX_CRATES): FloorModel {
   const stations = board?.stations ?? [];

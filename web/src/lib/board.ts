@@ -13,6 +13,8 @@ export interface BoardStation {
 export interface BoardTask {
   id: number;
   brief: string;
+  /** The short plain title, or null on old tasks (the brief's first line is shown instead). */
+  title?: string | null;
   station: string;
   state: TaskState | string;
   agent_name?: string | null;
@@ -87,6 +89,16 @@ export function cleanTitle(brief: string): { title: string; from: number | null 
   return { title: title || `Task`, from: m ? Number(m[1]) : null };
 }
 
+/**
+ * The title a reader sees: the task's own title when it has one, else the brief's first line
+ * (cleanTitle). `from` always comes from the brief's "Found while working on task N:" prefix.
+ */
+export function taskTitle(task: { title?: string | null; brief: string }): { title: string; from: number | null } {
+  const fallback = cleanTitle(task.brief);
+  const own = (task.title ?? "").trim();
+  return own ? { title: own, from: fallback.from } : fallback;
+}
+
 const VERB: Record<string, string> = {
   plan: "planning",
   build: "building",
@@ -159,7 +171,7 @@ export function listModel(board: Board, doneCount?: number, recentShipped = 5): 
   for (const t of tasks) {
     const marker = markerOf(t.state);
     if (!marker) continue;
-    const { title, from } = cleanTitle(t.brief);
+    const { title, from } = taskTitle(t);
     const note = t.state === "working" && t.progress_note ? t.progress_note : null;
     const noteAt = note ? (t.progress_at ?? null) : null;
     rows.push({ id: t.id, title, brief: t.brief, from, marker, track: trackFor(t, stations), ...stateWords(t), note, noteAt });
@@ -172,7 +184,7 @@ export function listModel(board: Board, doneCount?: number, recentShipped = 5): 
     groups,
     shipped: {
       count: Math.max(doneCount ?? 0, done.length),
-      recent: done.slice(0, recentShipped).map((t) => ({ id: t.id, title: cleanTitle(t.brief).title, brief: t.brief })),
+      recent: done.slice(0, recentShipped).map((t) => ({ id: t.id, title: taskTitle(t).title, brief: t.brief })),
     },
   };
 }

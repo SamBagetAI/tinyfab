@@ -153,9 +153,14 @@ export function createSessionServer(engine: Engine): SessionServer {
           .positive()
           .optional()
           .describe("Id of the task you were working on when you found this work. The new task starts at the first station."),
+        title: z
+          .string()
+          .max(80)
+          .optional()
+          .describe("A short title in plain words: about 8 words, no jargon, no task numbers. Shown in lists; the brief stays behind it."),
       },
     },
-    ({ brief, station, priority, found_in }) => run(() => engine.createTask(actor(), brief, station, priority, found_in)),
+    ({ brief, station, priority, found_in, title }) => run(() => engine.createTask(actor(), brief, station, priority, found_in, title)),
   );
 
   server.registerTool(
@@ -168,9 +173,14 @@ export function createSessionServer(engine: Engine): SessionServer {
         station: z.string().min(1).describe("The station to place the task at"),
         note: z.string().optional().describe("Why the human places it there; recorded with the event"),
         priority: z.number().int().default(0),
+        title: z
+          .string()
+          .max(80)
+          .optional()
+          .describe("A short title in plain words: about 8 words, no jargon, no task numbers. Shown in lists; the brief stays behind it."),
       },
     },
-    ({ brief, station, note, priority }) => run(() => engine.createTaskAt(brief, station, note, needAgent(), priority)),
+    ({ brief, station, note, priority, title }) => run(() => engine.createTaskAt(brief, station, note, needAgent(), priority, title)),
   );
 
   server.registerTool(
@@ -224,6 +234,16 @@ export function createSessionServer(engine: Engine): SessionServer {
       inputSchema: { task_id: z.number().int(), note: z.string().max(200).optional() },
     },
     ({ task_id, note }) => run(() => engine.heartbeat(needAgent(), task_id, note)),
+  );
+
+  server.registerTool(
+    "task_title",
+    {
+      description:
+        "Sets the short plain title of a task you are working (about 8 plain words, no jargon, no task numbers). Use it when the task has no title or an unclear one. An empty title clears it, and readers then show the brief's first line.",
+      inputSchema: { task_id: z.number().int(), title: z.string().max(80) },
+    },
+    ({ task_id, title }) => run(() => engine.setTitle(needAgent(), task_id, title)),
   );
 
   server.registerTool(

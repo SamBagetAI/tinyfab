@@ -141,7 +141,7 @@ Agents start with `agent_register` (a name and the roles it works; Claude Code s
 |---|---|
 | `agent_register`, `factory_describe` | joining and reading the factory |
 | `task_create`, `task_list`, `task_get`, `trace_get`, `task_cancel` | tasks |
-| `task_claim`, `task_heartbeat`, `task_release`, `task_submit` | doing the work at a station (`task_claim` can wait for work, see below) |
+| `task_claim`, `task_heartbeat`, `task_title`, `task_release`, `task_submit` | doing the work at a station (`task_claim` can wait for work, see below) |
 | `check_claim`, `check_report` | judging someone else's work (`check_claim` can wait too) |
 | `failure_tag` | saying why an attempt failed |
 | `task_approve`, `task_reject`, `task_unblock`, `task_create_at`, `factory_update` | human actions |
@@ -149,6 +149,18 @@ Agents start with `agent_register` (a name and the roles it works; Claude Code s
 A claim returns the brief, the station instructions, the guides, the outputs of earlier stations
 (`upstream`, e.g. the approved plan), your notes (`human_notes`), the feedback from earlier
 attempts and `new_work`, a one-line reminder of how to file work found along the way.
+
+### Task titles
+
+Every task can carry a short title in plain words (about 8 words, no jargon, no task numbers):
+`task_create` and `task_create_at` take an optional `title`, and the agent working a task can set
+or change it with `task_title` (the plan station asks the planner to do so when a task has none or
+an unclear one). A title is one line of at most 80 characters; an empty one clears it. Each change
+is a `task_titled` event with the old and the new title.
+
+The home list, the shipped list, the floor crates, the task page and its follow-up links show the
+title, with the brief behind it (the row's tooltip and the Brief part of the task page). Old tasks
+without a title show the first line of their brief instead.
 
 ### Work found along the way
 

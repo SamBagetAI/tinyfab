@@ -79,7 +79,7 @@ const STATE_WORDS: Record<string, string> = {
 
 /** A task as a crate with its number stencilled on it, linked to the task. */
 export function CrateBox({ crate, x, y, w, h, href, slide }: { crate: Crate; x: number; y: number; w: number; h: number; href: string; slide: boolean }) {
-  const label = `Task #${crate.id} at ${crate.station}, ${STATE_WORDS[crate.state] ?? crate.state}: ${crate.brief}`;
+  const label = `Task #${crate.id} at ${crate.station}, ${STATE_WORDS[crate.state] ?? crate.state}: ${crate.title}`;
   const size = Math.round(h * 0.32);
   return (
     <a href={href} className={`fl-crate${slide ? " fl-slide" : ""}`} aria-label={label}>

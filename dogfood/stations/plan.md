@@ -3,6 +3,8 @@
 Turn the brief (an issue) into a plan small enough to build and review in one go.
 
 1. Read the brief and the guides. Read only the code you need to understand the change.
+   If the task has no title, or an unclear one, set a short plain title with `task_title`: about 8
+   plain words a person using the product understands, no jargon, no task numbers.
 2. Output `plan` with:
    - Goal: one sentence on what changes for the user.
    - Files: the files you expect to touch, and why.

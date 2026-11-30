@@ -34,6 +34,21 @@ export interface TaskRow {
   updated_at: string;
   /** The task an agent was working on when it found this work, or null. */
   found_in: number | null;
+  /** A short plain title, or null (old tasks): readers then show the brief's first line. */
+  title: string | null;
+}
+
+/** Longest title, in characters. */
+export const TITLE_MAX = 80;
+
+/** A title is one trimmed line of at most TITLE_MAX characters; empty means no title. */
+export function normalizeTitle(title: string | undefined | null): string | null {
+  if (title === undefined || title === null) return null;
+  const t = title.trim();
+  if (!t) return null;
+  if (/[\r\n]/.test(t)) throw new EngineError("title must be one line");
+  if (t.length > TITLE_MAX) throw new EngineError(`title is ${t.length} characters, over the limit of ${TITLE_MAX}. Keep it to about 8 plain words.`);
+  return t;
 }
 
 export interface AgentRow {
@@ -199,9 +214,10 @@ export class Engine {
    * Adds a task at the first station. Agents cannot place a task further down the line, so every new task
    * meets the factory's first gate; a human places one elsewhere with `createTaskAt`.
    */
-  createTask(actor: string, brief: string, stationId?: string, priority = 0, foundIn?: number): TaskRow {
+  createTask(actor: string, brief: string, stationId?: string, priority = 0, foundIn?: number, title?: string): TaskRow {
     this.sweep();
     if (!brief.trim()) throw new EngineError("brief must not be empty");
+    const t = normalizeTitle(title);
     const first = this.factory.stations[0]!;
     // Checked before anything is written: a refused call leaves no task and no event.
     if (stationId !== undefined && this.station(stationId).id !== first.id) {
@@ -210,28 +226,44 @@ export class Engine {
       );
     }
     if (foundIn !== undefined) this.task(foundIn);
-    return this.insertTask(actor, brief, first, priority, foundIn, {});
+    return this.insertTask(actor, brief, t, first, priority, foundIn, {});
   }
 
   /** Human action (relayed by an agent): adds a task at any station, past the first gate if the human says so. */
-  createTaskAt(brief: string, stationId: string, note: string | undefined, viaAgentId: string, priority = 0): TaskRow {
+  createTaskAt(brief: string, stationId: string, note: string | undefined, viaAgentId: string, priority = 0, title?: string): TaskRow {
     this.sweep();
     const via = this.agent(viaAgentId);
     if (!brief.trim()) throw new EngineError("brief must not be empty");
+    const t = normalizeTitle(title);
     const station = this.station(stationId);
-    return this.insertTask(`human(via ${via.name})`, brief, station, priority, undefined, { note: note ?? null, via_agent_id: via.id });
+    return this.insertTask(`human(via ${via.name})`, brief, t, station, priority, undefined, { note: note ?? null, via_agent_id: via.id });
   }
 
-  private insertTask(actor: string, brief: string, station: Station, priority: number, foundIn: number | undefined, extra: Record<string, unknown>): TaskRow {
+  private insertTask(
+    actor: string,
+    brief: string,
+    title: string | null,
+    station: Station,
+    priority: number,
+    foundIn: number | undefined,
+    extra: Record<string, unknown>,
+  ): TaskRow {
     const at = this.ts();
     const res = this.db
       .prepare(
-        "INSERT INTO tasks (brief, station, state, priority, created_at, updated_at, found_in) VALUES (?, ?, 'queued', ?, ?, ?, ?)",
+        "INSERT INTO tasks (brief, title, station, state, priority, created_at, updated_at, found_in) VALUES (?, ?, ?, 'queued', ?, ?, ?, ?)",
       )
-      .run(brief, station.id, priority, at, at, foundIn ?? null);
+      .run(brief, title, station.id, priority, at, at, foundIn ?? null);
     const id = Number(res.lastInsertRowid);
-    this.event(id, "task_created", actor, { brief, station: station.id, priority, ...(foundIn !== undefined ? { found_in: foundIn } : {}), ...extra });
-    if (foundIn !== undefined) this.event(foundIn, "follow_up_filed", actor, { task: id, brief });
+    this.event(id, "task_created", actor, {
+      brief,
+      ...(title !== null ? { title } : {}),
+      station: station.id,
+      priority,
+      ...(foundIn !== undefined ? { found_in: foundIn } : {}),
+      ...extra,
+    });
+    if (foundIn !== undefined) this.event(foundIn, "follow_up_filed", actor, { task: id, brief, ...(title !== null ? { title } : {}) });
     this.enterStation(id, station.id, null, actor);
     return this.task(id);
   }
@@ -271,10 +303,12 @@ export class Engine {
     const found_in =
       task.found_in === null
         ? null
-        : ((this.db.prepare("SELECT id, brief, state FROM tasks WHERE id = ?").get(task.found_in) as { id: number; brief: string; state: string } | undefined) ?? null);
+        : ((this.db.prepare("SELECT id, brief, title, state FROM tasks WHERE id = ?").get(task.found_in) as
+            | { id: number; brief: string; title: string | null; state: string }
+            | undefined) ?? null);
     const follow_ups = this.db
-      .prepare("SELECT id, brief, station, state FROM tasks WHERE found_in = ? ORDER BY id")
-      .all(taskId) as { id: number; brief: string; station: string; state: string }[];
+      .prepare("SELECT id, brief, title, station, state FROM tasks WHERE found_in = ? ORDER BY id")
+      .all(taskId) as { id: number; brief: string; title: string | null; station: string; state: string }[];
     return {
       task,
       found_in,
@@ -355,6 +389,19 @@ export class Engine {
     const text = (note ?? "").trim().slice(0, 200);
     if (text) this.event(taskId, "task_progress", this.actorOf(agentId), { note: text });
     return { lease_until: lease };
+  }
+
+  /**
+   * Sets or clears the task's short plain title. Only the agent holding the claim may do it, for
+   * example the planner when a task has no title or an unclear one. Writes a task_titled event.
+   */
+  setTitle(agentId: string, taskId: number, title: string) {
+    const task = this.ownedWorking(agentId, taskId);
+    const next = normalizeTitle(title);
+    if (next === task.title) return task;
+    this.db.prepare("UPDATE tasks SET title = ?, updated_at = ? WHERE id = ?").run(next, this.ts(), taskId);
+    this.event(taskId, "task_titled", this.actorOf(agentId), { from: task.title, to: next });
+    return this.task(taskId);
   }
 
   release(agentId: string, taskId: number, reason: string) {
@@ -804,7 +851,7 @@ export class Engine {
       }[]).map((c) => ({ station: a.station, ...c })),
     );
     return {
-      task: { id: task.id, brief: task.brief, station: task.station, state: task.state },
+      task: { id: task.id, title: task.title, brief: task.brief, station: task.station, state: task.state },
       card,
       checks,
       all_checks_passed: checks.length > 0 && checks.every((c) => c.status === "passed"),
