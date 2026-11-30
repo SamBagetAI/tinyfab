@@ -2,7 +2,7 @@
 # Run from the repository: node dist/cli.js serve --dir speed --port 4318
 # It is the dogfood line plus two checks that tinyfab runs itself on every submitted branch:
 #   weight  the UI built from the branch sends no more bytes than the one built from main
-#   looks   every page is, pixel for pixel, the page built from main (desktop and phone)
+#   looks   every page is the page built from main, pixel for pixel apart from rendering noise
 # The line stops at "merge-ready". tinyfab never merges, pushes or deploys.
 version: 1
 name: tinyfab-speed

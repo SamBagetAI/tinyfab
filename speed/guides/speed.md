@@ -7,7 +7,7 @@ One task here is one idea for making tinyfab's UI lighter to load. Nothing else.
   both. Quote those numbers in your summary and on the card; do not measure them your own way.
 - **The look does not change.** tinyfab takes a picture of every page (board, metrics, factory, a
   task) on a desktop and on a phone, from your branch and from main, and they must match pixel for
-  pixel (the `looks` check). A change that needs a different look belongs on the dogfood line.
+  pixel, apart from rendering noise under 0.05% of a picture (the `looks` check). A change that needs a different look belongs on the dogfood line.
 - **One idea per task.** A smaller font file, a lazy-loaded page, an unused dependency: each is its
   own task, so each has its own number. Found a second idea? File it with `task_create` and
   `found_in`.

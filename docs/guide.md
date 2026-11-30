@@ -431,7 +431,7 @@ checks at `build`, both run by tinyfab on a clean checkout of the branch and com
 | Check | Passes when | Prints |
 |---|---|---|
 | `weight` | a first visit sends no more bytes than on `main` | JavaScript, CSS and HTML (gzipped), fonts (woff2) and the total, before and after |
-| `looks` | board, metrics, factory and a task page match `main` pixel for pixel, on a desktop and on a phone | each picture as `same` or `DIFFERENT`, and where the two versions were kept |
+| `looks` | board, metrics, factory and a task page match `main` pixel for pixel, on a desktop and on a phone, apart from rendering noise (under 0.05% of a picture) | each picture as `same` or `DIFFERENT`, and where the two versions were kept |
 
 ```bash
 node dist/cli.js serve --dir speed --port 4318
