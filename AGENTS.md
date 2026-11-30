@@ -29,7 +29,7 @@
   `web/src/lib/` holds the page models (`board.ts`, `metrics.ts`, `factory.ts`) and the hash routes
   (`route.ts`); the floor is in `web/src/floor/`. Files in `web/public/` (the tab icon) are copied
   as they are.
-- `templates/`: starter factories for `tinyfab init` (content, dev, blank).
+- `templates/`: example factories for `tinyfab init`, listed by `tinyfab templates` (`src/templates.ts`).
 - `dogfood/`: the factory this repo runs on itself (the dev template).
 - `speed/`: a second factory for this repo, for a lighter UI that looks the same: the dogfood line
   plus the `weight` and `looks` checks in `speed/checks/`.

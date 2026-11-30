@@ -1,0 +1,44 @@
+# tinyfab factory: research-brief (a question turned into a one-page brief)
+# The line stops at "ready for you". tinyfab never sends or publishes anything.
+version: 1
+name: research-brief
+description: Researches a question and writes a sourced one-page brief, ready for you to read and share.
+
+roles:
+  researcher:
+    description: Finds facts and sources for the question
+  writer:
+    description: Writes the brief from the research
+  reviewer:
+    description: Grades briefs against a rubric; never grades its own work
+
+stations:
+  - id: question
+    description: You state the question, who the brief is for and what decision it helps. Approve to start.
+    gate: human
+
+  - id: research
+    role: researcher
+    instructions: stations/research.md
+    outputs:
+      - { name: notes, kind: text }
+      - { name: sources, kind: text }
+    checks:
+      - { type: command, name: links, run: node checks/links.mjs --output sources --min 3 }
+
+  - id: write
+    role: writer
+    instructions: stations/write.md
+    outputs:
+      - { name: text, kind: text }
+    checks:
+      - { type: command, name: sections, run: 'node checks/sections.mjs --output text --need "Question,Answer,Evidence,Open questions"' }
+      - { type: command, name: length, run: node checks/length.mjs --max 3500 }
+      - { type: judge, name: claims, role: reviewer, rubric: rubrics/claims.md }
+    on_fail: { retry: 2, then: block }
+    decision_card: true
+
+  - id: approve
+    description: You read the brief. Approve = ready for you. Reject = back to the writer with your note.
+    gate: human
+    next: done

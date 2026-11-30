@@ -1,6 +1,7 @@
 # tinyfab factory: blank starting point
 version: 1
 name: my-factory
+description: One agent step and your review, a plain line to grow your own from.
 
 roles:
   worker:

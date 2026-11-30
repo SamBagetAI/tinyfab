@@ -327,7 +327,8 @@ Light only. Every page works at 375 px.
 ## 9. CLI
 
 ```
-npx tinyfab init [--template content|dev|blank]   # writes factory.yaml + guides + rubrics
+npx tinyfab init [--template <name>]               # writes factory.yaml + guides + rubrics
+npx tinyfab templates [--json]                     # lists the templates and their steps
 npx tinyfab serve [--port <n>] [--idle <min>]      # MCP server + UI; 4317 or the next free port to 4336; writes .tinyfab/server.json
 npx tinyfab connect [--dir <folder>]               # MCP on stdio; starts or reuses the folder's server (used by the Claude Code plugin)
 npx tinyfab validate                               # checks factory.yaml

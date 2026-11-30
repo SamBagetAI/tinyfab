@@ -136,7 +136,8 @@ tinyfab serve                              # MCP at http://127.0.0.1:4317/mcp, U
 
 | Command | What it does |
 |---|---|
-| `tinyfab init [--template content\|dev\|blank]` | Writes the starter files; never overwrites one that exists. |
+| `tinyfab init [--template <name>]` | Writes the starter files of a template (default `content`); never overwrites one that exists. |
+| `tinyfab templates [--json]` | Lists the templates: what each makes and its steps. |
 | `tinyfab serve [--port <n>] [--idle <minutes>]` | Runs the MCP server and the UI, for this machine only, on port 4317 or, when it is busy, the next free one up to 4336 (`--port` forces one). Writes `.tinyfab/server.json` so `connect` can find it. Refuses to start when a server already runs for the folder (found through `server.json` or `/health` on those ports) and names its port, so two servers never share one database; while it runs it holds `.tinyfab/serve.lock` (its pid), so two serves started at the same moment cannot both start. With `--idle`, stops after that many minutes with no MCP session, no open board and no check running. |
 | `tinyfab connect` | MCP on stdio for one agent session: starts or reuses the server of the folder (see below). |
 | `tinyfab validate` | Checks `factory.yaml` and says what is wrong in plain words. |
@@ -179,6 +180,39 @@ laptop or phone through an SSH tunnel: see [home-server.md](home-server.md).
   task reaches merge-ready only once CI passed on that exact commit, with the result on the card.
   tinyfab's own dogfood factory has it on.
 - **blank**: one agent station and one human review, to start from.
+
+Six smaller examples, each ending at a gate where you decide; none of them sends, posts, publishes
+or files anything:
+
+- **linkedin-research**: brief (you) → research (researcher; at least 2 source links) → draft
+  (writer; length, claims and voice judges) → approve (you).
+- **newsletter**: brief (you paste a week of notes) → draft (writer; Intro, This week and Links
+  headings, at least 3 links, length, claims judge) → approve (you).
+- **article**: brief (you) → draft (writer; length, at least 2 source links, claims and structure
+  judges) → approve (you).
+- **bug-triage**: report (you) → reproduce (triager; Steps, Expected, Actual, Reproduced) → plan
+  (triager; labels and a fix plan, plan judge) → decide (you). It never edits code; labels are text.
+- **research-brief**: question (you) → research (researcher; at least 3 links) → write (writer; a
+  one-page brief with Question, Answer, Evidence, Open questions; claims judge) → approve (you).
+- **sales-email**: brief (you) → draft (writer; under 900 characters, no-false-claims and tone
+  judges) → approve (you).
+
+`tinyfab templates` lists them all with their steps (`--json` for the same as JSON), and
+`tinyfab init --template <name>` copies one into your folder. Two small scripts come with the
+templates that need them: `checks/links.mjs --output <name> --min <n>` (counts http(s) links, never
+opens them) and `checks/sections.mjs --output <name> --need "A,B"` (names each missing markdown
+heading).
+
+### Add a template
+
+1. Make a folder under `templates/` named like the template (lowercase, dashes).
+2. Put a `factory.yaml` in it with `name` and a one-line `description` (shown by
+   `tinyfab templates`), and every file it points to: station guides, rubrics, guides and check
+   scripts. A template is copied whole, so copy a shared script into it rather than pointing
+   outside.
+3. End the line at a human gate: tinyfab stops at "ready for you".
+4. Run `npm test`: `test/templates.test.ts` loads every folder with the real schema from a copy, so
+   a missing file or a missing description fails with no test change.
 
 ## The factory file
 

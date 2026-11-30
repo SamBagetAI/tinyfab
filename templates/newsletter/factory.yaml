@@ -1,0 +1,34 @@
+# tinyfab factory: newsletter (a weekly newsletter from your notes)
+# The line stops at "ready to send". tinyfab never sends anything.
+version: 1
+name: newsletter
+description: Turns a week of notes and links into a newsletter with an intro, this week's items and links, ready for you to send.
+
+roles:
+  writer:
+    description: Writes the newsletter from your notes
+  reviewer:
+    description: Grades drafts against a rubric; never grades its own work
+
+stations:
+  - id: brief
+    description: You paste the week's notes and links. Approve to start writing.
+    gate: human
+
+  - id: draft
+    role: writer
+    instructions: stations/draft.md
+    outputs:
+      - { name: text, kind: text }
+    checks:
+      - { type: command, name: sections, run: 'node checks/sections.mjs --output text --need "Intro,This week,Links"' }
+      - { type: command, name: links, run: node checks/links.mjs --output text --min 3 }
+      - { type: command, name: length, run: node checks/length.mjs --max 6000 }
+      - { type: judge, name: claims, role: reviewer, rubric: rubrics/claims.md }
+    on_fail: { retry: 2, then: block }
+    decision_card: true
+
+  - id: approve
+    description: You read the newsletter. Approve = ready to send. Reject = back to the writer with your note.
+    gate: human
+    next: done
