@@ -30,6 +30,8 @@
   as they are.
 - `templates/`: starter factories for `tinyfab init` (content, dev, blank).
 - `dogfood/`: the factory this repo runs on itself (the dev template).
+- `speed/`: a second factory for this repo, for a lighter UI that looks the same: the dogfood line
+  plus the `weight` and `looks` checks in `speed/checks/`.
 - `test/`: vitest. `test/mcp.test.ts` runs real MCP clients end to end.
 - `scripts/`: `demo.mjs` (made-up tasks), `record.mjs` (README pictures), `mcp-call.mjs` (call tools
   from a shell).
