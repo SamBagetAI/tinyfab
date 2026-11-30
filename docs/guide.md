@@ -73,11 +73,33 @@ stations:
       - { type: judge, name: claims, role: reviewer, rubric: rubrics/claims.md, pass: "score >= 4" }
     on_fail: { retry: 2, then: block }   # or: then: <station> to send it back
     decision_card: true       # the writer also writes the card you read at the next gate
-    limits: { max_output_chars: 60000, lease_minutes: 30, budget_usd: 2 }
+    limits: { max_output_chars: 60000, lease_minutes: 30, budget_usd: 2, max_new_tasks: 3, max_evidence: 5 }
   - id: approve
     gate: human
     next: done
 ```
+
+### Caps
+
+Three optional `limits` cap what one attempt may produce, so an agent that loops or misreads its
+brief cannot flood the board or the person reviewing:
+
+| Limit | Counts | Refused call |
+|---|---|---|
+| `max_output_chars` | the characters of all outputs in one `task_submit` | the submit |
+| `max_evidence` | the evidence items in one `task_submit` | the submit |
+| `max_new_tasks` | the tasks the agent files with `task_create` (with or without `found_in`) while it holds an attempt at this station | the next `task_create` |
+
+`0` means none at all. A refused call changes nothing: no attempt ends, no file is written, no task
+is created, and the agent keeps its task with a plain reason, for example "This station allows at
+most 3 new tasks per attempt; you have filed 3. Put the rest in your outputs for the person to
+read." Each refusal is a `cap_refused` event on the task the agent holds (station, cap, limit,
+count), shown on its timeline. An agent that holds no attempt is not capped by `max_new_tasks`.
+A decision card needs no cap: it is one output, so there is at most one per attempt.
+
+`factory_describe` lists each station's caps as plain lines in `caps`, `task_claim` returns them
+in `station.limits`, and the Factory page shows them as a rule on the station card, for example
+"caps: 80000 chars, 3 new tasks, 5 evidence".
 
 ## Checks
 

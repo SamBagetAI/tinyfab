@@ -116,6 +116,9 @@ stations:
       lease_minutes: int
       max_output_chars: int
       budget_usd: number        # per task at this station, from measured cost, else agent-reported cost
+      max_new_tasks: int        # >= 0, tasks one attempt may file with task_create
+      max_evidence: int         # >= 0, evidence items one task_submit may carry
+      # A call over a cap (output size, new tasks, evidence) is refused and recorded as a cap_refused event.
 ```
 
 ### 5.2 Check types
