@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
@@ -41,7 +42,7 @@ describe("MCP server: three agents run the content factory", () => {
 
     const tools = (await writer.listTools()).tools.map((t) => t.name).sort();
     expect(tools).toEqual([
-      "agent_register", "check_claim", "check_report", "factory_describe", "factory_update", "failure_tag", "learning_accept", "learning_drop", "learning_list", "task_approve", "task_cancel", "task_claim",
+      "agent_register", "check_claim", "check_report", "factory_check", "factory_describe", "factory_update", "failure_tag", "learning_accept", "learning_drop", "learning_list", "task_approve", "task_cancel", "task_claim",
       "task_create", "task_create_at", "task_get", "task_heartbeat", "task_list", "task_reject", "task_release",
       "task_submit", "task_title", "task_unblock", "trace_get",
     ]);
@@ -547,5 +548,40 @@ describe("scripts/mcp-call.mjs: never reaches a factory by accident", () => {
     expect(r.stderr).toContain("# expected factory tinyfab, stopping before any call");
     expect(agentCount(engine)).toBe(0);
     expect(engine.listTasks()).toHaveLength(0);
+  });
+});
+
+describe("factory_check over MCP", () => {
+  it("passes a valid draft with a plain summary, explains problems with a fix, and writes nothing", async () => {
+    const root = tempProject();
+    const engine = makeEngine(root);
+    running = await startServer(engine, 0);
+    const client = await connect(running.port);
+    const before = readFileSync(join(root, "factory.yaml"), "utf8");
+    const files = readdirSync(root).sort();
+
+    const good = await call(client, "factory_check", { content: before });
+    expect(good.ok).toBe(true);
+    expect(good.problems).toEqual([]);
+    expect(good.summary).toContain("2. draft: done by the writer agent.");
+    expect(good.summary).toContain("claims (graded by the reviewer agent, score >= 4)");
+    expect(good.summary).toContain("Done means: ready for you.");
+
+    const bad = before
+      .replace("rubric: rubrics/claims.md", "rubric: rubrics/missing.md")
+      .replace("name: voice\n        role: reviewer", "name: voice\n        role: writer")
+      .replace("next: done", "next: publish");
+    const res = await call(client, "factory_check", { content: bad });
+    expect(res.ok).toBe(false);
+    const problems = res.problems.map((p: { problem: string }) => p.problem);
+    expect(problems).toContain('station "draft": judge "claims" rubric file "rubrics/missing.md" not found');
+    expect(problems.some((p: string) => /judge "voice" must use a different role/.test(p))).toBe(true);
+    expect(problems).toContain('station "approve": next "publish" is not a station');
+    for (const p of res.problems) expect(p.fix.length).toBeGreaterThan(10);
+    expect(res.problems.find((p: { problem: string }) => p.problem.includes("different role")).fix).toMatch(/never grades/);
+
+    expect(readFileSync(join(root, "factory.yaml"), "utf8")).toBe(before);
+    expect(readdirSync(root).sort()).toEqual(files);
+    expect(engine.factoryVersions().length).toBe(0);
   });
 });
