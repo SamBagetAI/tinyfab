@@ -135,8 +135,8 @@ describe("web floor drawing", () => {
   const html = draw(floorModel(board, 13));
 
   it("links every crate to its task with a label in words", () => {
-    expect(html).toContain('<a href="#/task/1" class="fl-crate" aria-label="Task #1 at plan, needs you: task 1">');
-    expect(html).toContain('aria-label="Task #3 at build, being worked: task 3"');
+    expect(html).toContain('<a href="#/task/1" class="fl-crate" aria-label="Task #1 at plan, needs you: Task 1">');
+    expect(html).toContain('aria-label="Task #3 at build, being worked: Task 3"');
     expect(html).toContain('aria-label="Factory floor: 1 in build, 2 wait for you, 13 shipped"');
   });
 
@@ -163,6 +163,14 @@ describe("web floor drawing", () => {
     expect(empty).toContain("fl-z1");
     expect(empty).not.toMatch(/nothing here/i);
     expect(empty).not.toContain("fl-belt"); // the belt only moves while something is worked or checked
+  });
+
+  it("labels a crate with the task's title when it has one, else the brief's first line", () => {
+    const out = draw(
+      floorModel({ stations: DEV, tasks: [task(1, "build", "working", { title: "Plain task titles", brief: "Long brief.\nMore." }), task(2, "build", "queued", { title: null, brief: "Old task brief. Detail." })] }, 0),
+    );
+    expect(out).toContain('aria-label="Task #1 at build, being worked: Plain task titles"');
+    expect(out).toContain('aria-label="Task #2 at build, queued: Old task brief"');
   });
 
   it("escapes text from briefs, agent names and station ids", () => {

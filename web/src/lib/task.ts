@@ -1,6 +1,6 @@
 // The task page (design mock v3, "A task waiting for you"), as a pure model: /api/tasks/:id in, the
 // decision first out. No DOM, no fetch, so it is tested on its own (test/web-task.test.ts).
-import { cleanTitle, stateWords } from "./board";
+import { stateWords, taskTitle } from "./board";
 
 export interface ViewCheck {
   name: string;
@@ -33,9 +33,9 @@ export interface ViewAttempt {
 }
 
 export interface TaskView {
-  task: { id: number; brief: string; station: string; state: string; feedback?: string | null; updated_at?: string; agent_name?: string | null };
-  found_in: { id: number; brief: string; state: string } | null;
-  follow_ups: { id: number; brief: string; station: string; state: string }[];
+  task: { id: number; brief: string; title?: string | null; station: string; state: string; feedback?: string | null; updated_at?: string; agent_name?: string | null };
+  found_in: { id: number; brief: string; title?: string | null; state: string } | null;
+  follow_ups: { id: number; brief: string; title?: string | null; station: string; state: string }[];
   gate: {
     card: { station: string; by: string | null; sections: Record<string, string>; work: { name: string; text: string }[] } | null;
     checks: ViewCheck[];
@@ -116,7 +116,7 @@ const MISSING = "Not written by the agent.";
 
 export function taskModel(view: TaskView): TaskModel {
   const { task, gate } = view;
-  const { title } = cleanTitle(task.brief);
+  const { title } = taskTitle(task);
   const sections = gate.card?.sections ?? {};
   const checks = currentChecks(view);
   let summary = checksSummary(checks);

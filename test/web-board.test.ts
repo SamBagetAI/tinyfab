@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ago, cleanTitle, doneCountOf, listModel, stateWords, trackFor, type Board, type BoardStation } from "../web/src/lib/board.js";
+import { ago, cleanTitle, doneCountOf, listModel, stateWords, taskTitle, trackFor, type Board, type BoardStation } from "../web/src/lib/board.js";
 
 // The home status list of the React UI (web/src/lib/board.ts), from /api/board.
 
@@ -24,6 +24,30 @@ describe("web list model", () => {
     expect(cleanTitle("Measured cost from the agent's own transcript (v0.4)")).toEqual({ title: "Measured cost from the agent's own transcript (v0.4)", from: null });
     expect(cleanTitle("Version 0.4.1 is out. Tell people.").title).toBe("Version 0.4.1 is out");
     expect(cleanTitle("").title).toBe("Task");
+  });
+
+  it("shows the task's own title when set, else the brief's first line; the brief stays behind it", () => {
+    expect(taskTitle({ title: "Plain task titles", brief: "Split from task 26: long brief. More." })).toEqual({ title: "Plain task titles", from: 26 });
+    expect(taskTitle({ title: null, brief: "Old brief. More." })).toEqual({ title: "Old brief", from: null });
+    expect(taskTitle({ title: "  ", brief: "Old brief" }).title).toBe("Old brief");
+    expect(taskTitle({ brief: "No title field" }).title).toBe("No title field");
+    const m = listModel(
+      {
+        stations: DEV,
+        tasks: [
+          { id: 2, title: "Fix the footer", brief: "Long brief about the footer.", station: "build", state: "working" },
+          { id: 1, title: null, brief: "An old task. Detail.", station: "build", state: "queued" },
+          { id: 3, title: "Shipped one", brief: "x", station: "merge-ready", state: "done" },
+        ],
+      },
+      1,
+    );
+    const rows = m.groups.flatMap((g) => g.rows);
+    expect(rows.map((r) => [r.id, r.title, r.brief])).toEqual([
+      [2, "Fix the footer", "Long brief about the footer."],
+      [1, "An old task", "An old task. Detail."],
+    ]);
+    expect(m.shipped.recent).toEqual([{ id: 3, title: "Shipped one", brief: "x" }]);
   });
 
   it("draws the track on a 4-station factory: one cell per station plus shipped", () => {

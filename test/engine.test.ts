@@ -329,7 +329,7 @@ describe("engine: work found along the way", () => {
     expect(p.found_in).toBeNull();
     expect(p.follow_ups.map((f) => f.id)).toEqual([child.id]);
     const c = e.taskView(child.id);
-    expect(c.found_in).toEqual({ id: parent.id, brief: "parent brief", state: parent.state });
+    expect(c.found_in).toEqual({ id: parent.id, brief: "parent brief", title: null, state: parent.state });
     expect(c.follow_ups).toEqual([]);
   });
 
@@ -363,6 +363,81 @@ describe("engine: work found along the way", () => {
     const cols = (db.prepare("PRAGMA table_info(tasks)").all() as { name: string }[]).map((c) => c.name);
     expect(cols).toContain("found_in");
     expect(db.prepare("SELECT found_in FROM tasks WHERE id = 1").get()).toEqual({ found_in: null });
+    db.close();
+  });
+});
+
+describe("engine: task titles", () => {
+  it("stores a title at create and puts it in the event; no title gives null", () => {
+    const e = makeEngine(tempProject());
+    const t = e.createTask("agent:w", "A long brief.\nWith detail.", undefined, 0, undefined, "  Plain task titles  ");
+    expect(t.title).toBe("Plain task titles");
+    expect(e.trace(t.id).find((ev) => ev.type === "task_created")!.payload.title).toBe("Plain task titles");
+    const plain = e.createTask("agent:w", "no title");
+    expect(plain.title).toBeNull();
+    expect(e.trace(plain.id).find((ev) => ev.type === "task_created")!.payload).not.toHaveProperty("title");
+    expect(e.createTask("agent:w", "blank title", undefined, 0, undefined, "   ").title).toBeNull();
+    const w = e.registerAgent("w", ["writer"]);
+    const at = e.createTaskAt("placed", "draft", undefined, w.id, 0, "Placed by a human");
+    expect(at.title).toBe("Placed by a human");
+    expect(e.gateView(at.id).task.title).toBe("Placed by a human");
+    expect((e.board().tasks as { id: number; title: string | null }[]).find((x) => x.id === at.id)!.title).toBe("Placed by a human");
+  });
+
+  it("refuses a title over 80 characters or with a newline, and writes nothing", () => {
+    const e = makeEngine(tempProject());
+    const count = () => (e.recentEvents(1000) as unknown[]).length;
+    const before = count();
+    expect(() => e.createTask("x", "brief", undefined, 0, undefined, "a".repeat(81))).toThrow(/80/);
+    expect(() => e.createTask("x", "brief", undefined, 0, undefined, "two\nlines")).toThrow(/one line/);
+    expect(e.createTask("x", "brief", undefined, 0, undefined, "a".repeat(80)).title).toHaveLength(80);
+    expect(count()).toBeGreaterThan(before);
+    expect(e.listTasks()).toHaveLength(1);
+  });
+
+  it("lets only the agent holding the claim set the title, with a task_titled event", () => {
+    const e = makeEngine(tempProject());
+    const w = e.registerAgent("w", ["writer"]);
+    const other = e.registerAgent("o", ["writer"]);
+    const t = createAt(e, "brief", "draft");
+    expect(() => e.setTitle(w.id, t.id, "Too early")).toThrow(/not claimed by you/);
+    e.claim(w.id, "writer");
+    expect(() => e.setTitle(other.id, t.id, "Not mine")).toThrow(/not claimed by you/);
+    expect(e.setTitle(w.id, t.id, "A clear title").title).toBe("A clear title");
+    expect(() => e.setTitle(w.id, t.id, "x".repeat(81))).toThrow(EngineError);
+    expect(e.setTitle(w.id, t.id, "").title).toBeNull();
+    const titled = e.trace(t.id).filter((ev) => ev.type === "task_titled").map((ev) => ev.payload);
+    expect(titled).toEqual([
+      { from: null, to: "A clear title" },
+      { from: "A clear title", to: null },
+    ]);
+    expect(titled.every(Boolean)).toBe(true);
+    // Same title again: no new event.
+    e.setTitle(w.id, t.id, "");
+    expect(e.trace(t.id).filter((ev) => ev.type === "task_titled")).toHaveLength(2);
+  });
+
+  it("shows titles of the parent and follow-ups", () => {
+    const e = makeEngine(tempProject());
+    const parent = e.createTask("x", "parent brief", undefined, 0, undefined, "The parent");
+    const child = e.createTask("agent:w", "Found while working on task 1: fix it", undefined, 0, parent.id, "Fix it");
+    expect(e.getTask(parent.id).follow_ups).toMatchObject([{ id: child.id, title: "Fix it" }]);
+    expect(e.getTask(child.id).found_in).toMatchObject({ id: parent.id, title: "The parent" });
+    expect(e.trace(parent.id).find((ev) => ev.type === "follow_up_filed")!.payload.title).toBe("Fix it");
+  });
+
+  it("adds the title column to a database made before it existed; old rows read null", () => {
+    const file = join(mkdtempSync(join(tmpdir(), "tinyfab-old-")), "old.db");
+    const old = new DatabaseSync(file);
+    old.exec(`CREATE TABLE tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, brief TEXT NOT NULL, station TEXT NOT NULL, state TEXT NOT NULL,
+      priority INTEGER NOT NULL DEFAULT 0, station_attempts INTEGER NOT NULL DEFAULT 0, claimed_by TEXT, lease_until TEXT, feedback TEXT,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL, found_in INTEGER REFERENCES tasks(id))`);
+    old.exec("INSERT INTO tasks (brief, station, state, created_at, updated_at) VALUES ('old', 'draft', 'queued', 'a', 'a')");
+    old.close();
+    const db = openDb(file);
+    const cols = (db.prepare("PRAGMA table_info(tasks)").all() as { name: string }[]).map((c) => c.name);
+    expect(cols).toContain("title");
+    expect(db.prepare("SELECT title FROM tasks WHERE id = 1").get()).toEqual({ title: null });
     db.close();
   });
 });

@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { getJson } from "@/lib/api";
-import { cleanTitle } from "@/lib/board";
+import { cleanTitle, taskTitle } from "@/lib/board";
 import {
   attemptCost,
   attemptLine,
@@ -57,6 +57,8 @@ export function TaskBody({ view }: { view: TaskView }) {
         <p className="dec-top">
           {m.tag ? <span className="tag">{m.tag}</span> : null}
           <span className="meta">{m.meta}</span>
+          {/* The task's plain title, when the headline is something else (the recommendation, the block). */}
+          {m.headline.includes(m.title) ? null : <span className="meta task-title">{m.title}</span>}
         </p>
         <h1 id="task-headline">{m.headline}</h1>
         <dl className="facts">
@@ -220,13 +222,13 @@ function History({ view }: { view: TaskView }) {
             {view.found_in ? (
               <a className="link-row" href={taskHref(view.found_in.id)}>
                 <span className="id">from #{view.found_in.id}</span>
-                <span className="t">{cleanTitle(view.found_in.brief).title}</span>
+                <span className="t">{taskTitle(view.found_in).title}</span>
               </a>
             ) : null}
             {view.follow_ups.map((f) => (
               <a key={f.id} className="link-row" href={taskHref(f.id)}>
                 <span className="id">#{f.id}</span>
-                <span className="t">{cleanTitle(f.brief).title}</span>
+                <span className="t">{taskTitle(f).title}</span>
                 <span className="quiet">{f.state === "done" ? "shipped" : `${f.state} at ${f.station}`}</span>
               </a>
             ))}

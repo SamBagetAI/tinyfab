@@ -16,7 +16,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   feedback TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  found_in INTEGER REFERENCES tasks(id)
+  found_in INTEGER REFERENCES tasks(id),
+  title TEXT
 );
 CREATE TABLE IF NOT EXISTS attempts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -176,6 +177,7 @@ function migrate(db: Db) {
   if (!cols.has("measured_note")) db.exec("ALTER TABLE checks ADD COLUMN measured_note TEXT");
   const taskCols = new Set((db.prepare("PRAGMA table_info(tasks)").all() as { name: string }[]).map((c) => c.name));
   if (!taskCols.has("found_in")) db.exec("ALTER TABLE tasks ADD COLUMN found_in INTEGER REFERENCES tasks(id)");
+  if (!taskCols.has("title")) db.exec("ALTER TABLE tasks ADD COLUMN title TEXT");
   const agentCols = new Set((db.prepare("PRAGMA table_info(agents)").all() as { name: string }[]).map((c) => c.name));
   if (!agentCols.has("client_session")) db.exec("ALTER TABLE agents ADD COLUMN client_session TEXT");
   const attemptCols = new Set((db.prepare("PRAGMA table_info(attempts)").all() as { name: string }[]).map((c) => c.name));

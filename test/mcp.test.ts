@@ -43,7 +43,7 @@ describe("MCP server: three agents run the content factory", () => {
     expect(tools).toEqual([
       "agent_register", "check_claim", "check_report", "factory_describe", "factory_update", "failure_tag", "task_approve", "task_cancel", "task_claim",
       "task_create", "task_create_at", "task_get", "task_heartbeat", "task_list", "task_reject", "task_release",
-      "task_submit", "task_unblock", "trace_get",
+      "task_submit", "task_title", "task_unblock", "trace_get",
     ]);
 
     // Sessions must register before agent-only actions.
@@ -123,6 +123,26 @@ describe("MCP server: three agents run the content factory", () => {
     expect(await call(writer, "task_create", { brief: "x", found_in: 999 })).toHaveProperty("error");
     const detail = await call(writer, "task_get", { task_id: parent.id });
     expect(detail.follow_ups).toMatchObject([{ id: child.id, state: "awaiting_approval" }]);
+  });
+
+  it("task_create takes a plain title and the agent working a task sets it with task_title", async () => {
+    running = await startServer(makeEngine(tempProject()), 0);
+    const writer = await connect(running.port);
+    const other = await connect(running.port);
+    await call(writer, "agent_register", { name: "writer-1", roles: ["writer"] });
+    await call(other, "agent_register", { name: "writer-2", roles: ["writer"] });
+    const titled = await call(writer, "task_create", { brief: "Long brief about the footer.", title: "Fix the footer" });
+    expect(titled.title).toBe("Fix the footer");
+    expect(await call(writer, "task_create", { brief: "x", title: "a".repeat(81) })).toHaveProperty("error");
+
+    const t = await call(writer, "task_create_at", { brief: "Post about factories", station: "draft" });
+    expect(t.title).toBeNull();
+    await call(writer, "task_claim", { role: "writer" });
+    expect((await call(other, "task_title", { task_id: t.id, title: "Not mine" })).error).toMatch(/not claimed by you/);
+    expect((await call(writer, "task_title", { task_id: t.id, title: "  A post about factories  " })).title).toBe("A post about factories");
+    expect((await call(writer, "task_get", { task_id: t.id })).task.title).toBe("A post about factories");
+    const trace = await call(writer, "trace_get", { task_id: t.id });
+    expect(JSON.stringify(trace)).toContain("task_titled");
   });
 
   it("refuses task_create past the first station; task_create_at places it as a human action", async () => {

@@ -147,6 +147,18 @@ describe("web task page", () => {
     expect(out).not.toContain("planner-a · passed");
   });
 
+  it("shows the task's own title: in the model, beside the headline at a gate, and on linked tasks", () => {
+    const v = view({ title: "Skip stale checks" }, { found_in: { id: 12, brief: "The review station", title: "Review station", state: "done" } });
+    const m = taskModel(v);
+    expect(m.title).toBe("Skip stale checks");
+    const out = html(v);
+    expect(out).toContain('<span class="meta task-title">Skip stale checks</span>');
+    // An old task without a title falls back to the brief's first line.
+    expect(taskModel(view()).title).toBe("Stale checks freeze reviews");
+    // A working task's headline is the title: it is not repeated.
+    expect(html(view({ title: "Skip stale checks", state: "working" }))).not.toContain("task-title");
+  });
+
   it("has no form and no button that writes: only copy and open buttons", () => {
     const out = html(view());
     expect(out).not.toMatch(/<form|method=|formaction/i);
