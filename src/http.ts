@@ -12,6 +12,8 @@ import { statusText } from "./status.js";
 export interface RunningServer {
   server: Server;
   port: number;
+  /** True when no MCP session, no event stream and no check is open (for `serve --idle`). */
+  isIdle(): boolean;
   close(): Promise<void>;
 }
 
@@ -152,7 +154,7 @@ export async function startServer(engine: Engine, port: number, host = "127.0.0.
       // Everything else is read-only and only for this machine (blocks DNS rebinding).
       if (!allowedHosts.includes(String(req.headers.host))) return send(res, 403, { error: "forbidden host" });
       if (req.method !== "GET") return send(res, 405, { error: "read-only" });
-      if (path === "/health") return send(res, 200, { ok: true, version: VERSION });
+      if (path === "/health") return send(res, 200, { ok: true, version: VERSION, root: resolve(engine.root) });
       if (path === "/status.txt") return sendText(res, statusText(engine));
       if (path === "/api/stream") return handleStream(req, res);
       if (path.startsWith("/api/")) return handleApi(path, res);
@@ -178,6 +180,7 @@ export async function startServer(engine: Engine, port: number, host = "127.0.0.
   return {
     server,
     port: actual,
+    isIdle: () => sessions.size === 0 && streams.size === 0 && !engine.checksRunning(),
     close: async () => {
       shuttingDown = true;
       off();
