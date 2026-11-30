@@ -99,6 +99,8 @@ export class Engine {
   private now: () => Date;
   private claudeDir: string | undefined;
   private listeners = new Set<(e: { id: number; type: string; task_id: number | null }) => void>();
+  /** Attempts whose checks are running in this process right now, so they never run twice. */
+  private checksInFlight = new Set<number>();
 
   constructor(opts: EngineOptions) {
     this.root = opts.root;
@@ -449,11 +451,14 @@ export class Engine {
     this.db
       .prepare("UPDATE attempts SET status = 'submitted', ended_at = ?, outputs_index_json = ?, evidence_json = ?, cost_usd = ?, tokens_in = ?, tokens_out = ? WHERE id = ?")
       .run(this.ts(), JSON.stringify(index), JSON.stringify(evidence), cost.usd ?? null, cost.tokens_in ?? null, cost.tokens_out ?? null, attempt.id);
-    this.measureCost(taskId, attempt.id, agentId);
     this.db
       .prepare("UPDATE tasks SET state = 'checking', claimed_by = NULL, lease_until = NULL, feedback = NULL, updated_at = ? WHERE id = ?")
       .run(this.ts(), taskId);
     this.event(taskId, "task_submitted", actor, { station: station.id, attempt: attempt.n, attempt_id: attempt.id, outputs: Object.keys(outputs), cost });
+    // The submit is recorded above, before the first await: whatever happens next, the work is not lost.
+    await this.measureCost(taskId, attempt.id, agentId).catch((e: Error) =>
+      this.event(taskId, "cost_not_measured", actor, { attempt_id: attempt.id, reason: `cost read failed: ${e.message}` }),
+    );
 
     const run = await this.runChecks(taskId, attempt.id, 0);
     return { attempt_id: attempt.id, ...run, task: this.task(taskId) };
@@ -583,7 +588,7 @@ export class Engine {
       .prepare("UPDATE checks SET status = ?, score = ?, output = ?, ended_at = ?, lease_until = NULL WHERE id = ?")
       .run(status, score, comments, this.ts(), checkId);
     this.event(row.task_id, `check_${status}`, `agent:${agent.name}`, { check: row.name, type: "judge", score, rule: check.pass, check_id: checkId });
-    this.measureCheckCost(row.task_id, checkId, agent.id);
+    await this.measureCheckCost(row.task_id, checkId, agent.id);
 
     if (!passed) {
       this.failAttempt(row.task_id, row.attempt_id, station, `Check "${row.name}" failed on attempt ${row.n} (score ${score}, needs ${check.pass}):\n${comments}`);
@@ -594,10 +599,81 @@ export class Engine {
   }
 
   /**
+   * Runs the station checks from index `from`, at most once at a time per attempt. A slow command
+   * check may outlive the request that started it (the MCP reply does not wait for it), so an
+   * unexpected error is recorded and fails the attempt: a task never stays in "checking" silently.
+   */
+  private async runChecks(taskId: number, attemptId: number, from: number) {
+    if (this.checksInFlight.has(attemptId)) return { checks: [], already_running: true };
+    this.checksInFlight.add(attemptId);
+    try {
+      return await this.runChecksNow(taskId, attemptId, from);
+    } catch (e) {
+      const message = (e as Error).message ?? String(e);
+      this.event(taskId, "checks_error", "system", { attempt_id: attemptId, error: message });
+      const row = this.db.prepare("SELECT station, n, status FROM attempts WHERE id = ?").get(attemptId) as { station: string; n: number; status: string } | undefined;
+      if (row && row.status === "submitted" && this.task(taskId).state === "checking") {
+        this.failAttempt(taskId, attemptId, this.station(row.station), `Checks could not run on attempt ${row.n}: ${message}`);
+      }
+      return { checks: [], error: message };
+    } finally {
+      this.checksInFlight.delete(attemptId);
+    }
+  }
+
+  /**
+   * After a restart: tasks left in "checking" with no judge check waiting and no run in flight get
+   * their remaining checks run again, from after the last recorded one. Called once at serve start.
+   * Returns the task ids it resumed and a promise that settles when their checks end.
+   */
+  resumeChecks(): { tasks: number[]; done: Promise<unknown> } {
+    const stuck = this.db.prepare("SELECT id, station FROM tasks WHERE state = 'checking' ORDER BY id").all() as { id: number; station: string }[];
+    const tasks: number[] = [];
+    const runs: Promise<unknown>[] = [];
+    for (const t of stuck) {
+      const attempt = this.db
+        .prepare("SELECT id, n FROM attempts WHERE task_id = ? AND station = ? AND status = 'submitted' ORDER BY id DESC LIMIT 1")
+        .get(t.id, t.station) as { id: number; n: number } | undefined;
+      if (!attempt || this.checksInFlight.has(attempt.id)) continue;
+      const rows = this.db.prepare("SELECT name, status, output, idx FROM checks WHERE attempt_id = ? ORDER BY idx").all(attempt.id) as {
+        name: string;
+        status: string;
+        output: string | null;
+        idx: number;
+      }[];
+      if (rows.some((r) => r.status === "pending" || r.status === "claimed")) continue; // a judge has it
+      const station = this.station(t.station);
+      const failed = rows.find((r) => r.status === "failed");
+      tasks.push(t.id);
+      if (failed) {
+        // The check failed but the server stopped before the feedback was sent.
+        this.event(t.id, "checks_resumed", "system", { attempt_id: attempt.id, from: failed.idx });
+        this.failAttempt(t.id, attempt.id, station, `Check "${failed.name}" failed on attempt ${attempt.n}:\n${failed.output ?? ""}`.trim());
+        continue;
+      }
+      const from = rows.length ? Math.max(...rows.map((r) => r.idx)) + 1 : 0;
+      this.event(t.id, "checks_resumed", "system", { attempt_id: attempt.id, from });
+      runs.push(this.runChecks(t.id, attempt.id, from));
+    }
+    return { tasks, done: Promise.all(runs) };
+  }
+
+  /** True while this attempt's checks run in this process. */
+  checksRunning(attemptId: number): boolean {
+    return this.checksInFlight.has(attemptId);
+  }
+
+  /** The task a check belongs to (for replies that come back before the check run ends). */
+  taskOfCheck(checkId: number): number | null {
+    const row = this.db.prepare("SELECT a.task_id FROM checks c JOIN attempts a ON a.id = c.attempt_id WHERE c.id = ?").get(checkId) as { task_id: number } | undefined;
+    return row?.task_id ?? null;
+  }
+
+  /**
    * Runs the station checks from index `from`, in order. Command checks run here;
    * a judge check is queued for another agent and pauses the run until it reports.
    */
-  private async runChecks(taskId: number, attemptId: number, from: number) {
+  private async runChecksNow(taskId: number, attemptId: number, from: number) {
     const attempt = this.db.prepare("SELECT id, n, station, outputs_index_json FROM attempts WHERE id = ?").get(attemptId) as {
       id: number;
       n: number;
@@ -706,28 +782,28 @@ export class Engine {
    * Measures an attempt's cost from the agent's own Claude Code transcript, for the window from
    * claim to submit. Only for agents that passed their session id. Stores numbers only.
    */
-  private measureCost(taskId: number, attemptId: number, agentId: string) {
+  private async measureCost(taskId: number, attemptId: number, agentId: string) {
     const row = this.db
       .prepare("SELECT a.started_at, a.ended_at, ag.client_session FROM attempts a JOIN agents ag ON ag.id = a.agent_id WHERE a.id = ?")
       .get(attemptId) as { started_at: string; ended_at: string; client_session: string | null } | undefined;
     if (!row?.client_session) return;
-    this.recordMeasured(taskId, agentId, "attempts", attemptId, { attempt_id: attemptId }, row.client_session, row.started_at, row.ended_at);
+    await this.recordMeasured(taskId, agentId, "attempts", attemptId, { attempt_id: attemptId }, row.client_session, row.started_at, row.ended_at);
   }
 
   /**
    * Measures a judge check's cost from the reviewer's own Claude Code transcript, for the window from
    * check_claim to check_report. Only for reviewers that passed their session id. Stores numbers only.
    */
-  private measureCheckCost(taskId: number, checkId: number, agentId: string) {
+  private async measureCheckCost(taskId: number, checkId: number, agentId: string) {
     const row = this.db
       .prepare("SELECT c.claimed_at, c.ended_at, ag.client_session FROM checks c JOIN agents ag ON ag.id = c.run_by WHERE c.id = ?")
       .get(checkId) as { claimed_at: string | null; ended_at: string; client_session: string | null } | undefined;
     if (!row?.client_session || !row.claimed_at) return;
-    this.recordMeasured(taskId, agentId, "checks", checkId, { check_id: checkId }, row.client_session, row.claimed_at, row.ended_at);
+    await this.recordMeasured(taskId, agentId, "checks", checkId, { check_id: checkId }, row.client_session, row.claimed_at, row.ended_at);
   }
 
   /** Reads one session's usage for a window, prices it, and stores it on an attempt or a check, with its event. */
-  private recordMeasured(
+  private async recordMeasured(
     taskId: number,
     agentId: string,
     table: "attempts" | "checks",
@@ -738,7 +814,7 @@ export class Engine {
     to: string,
   ) {
     const actor = this.actorOf(agentId);
-    const usage = readSessionUsage(session, new Date(from), new Date(to), this.claudeDir ?? defaultClaudeDir());
+    const usage = await readSessionUsage(session, new Date(from), new Date(to), this.claudeDir ?? defaultClaudeDir());
     if (!usage.ok) {
       this.db.prepare(`UPDATE ${table} SET measured_note = ? WHERE id = ?`).run(usage.reason, id);
       this.event(taskId, "cost_not_measured", actor, { ...ref, reason: usage.reason });

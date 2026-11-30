@@ -33,6 +33,35 @@ function fail(e: unknown): Result {
   return { content: [{ type: "text", text: msg }], isError: true };
 }
 
+/** How long task_submit and check_report wait for the checks before answering with the task in "checking". */
+export const REPLY_WAIT_MS = 20_000;
+
+export interface SessionOptions {
+  /** Reply wait for task_submit and check_report. Default REPLY_WAIT_MS; tests set it lower. */
+  replyWaitMs?: number;
+}
+
+/**
+ * Waits for `work` up to `ms`. Finished in time: its result (or its error). Not finished: the
+ * answer of `early()`, while the work keeps running; its result is recorded in the store either way.
+ */
+async function replyWithin<T>(work: Promise<T>, ms: number, early: () => unknown): Promise<unknown> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<"late">((r) => {
+    timer = setTimeout(() => r("late"), ms);
+  });
+  try {
+    const first = await Promise.race([work.then((value) => ({ value })), late]);
+    if (first === "late") {
+      work.catch(() => {}); // the engine records its own errors; nobody waits for this one now
+      return early();
+    }
+    return first.value;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** The MCP server of one session, plus what to do when that session ends. */
 export type SessionServer = McpServer & {
   /** Returns the work held by every agent registered in this session to the queue. Runs once. */
@@ -43,8 +72,21 @@ export type SessionServer = McpServer & {
  * One MCP server per client session. The session remembers which agent registered,
  * so the agent id never has to travel in tool arguments.
  */
-export function createSessionServer(engine: Engine): SessionServer {
+export function createSessionServer(engine: Engine, opts: SessionOptions = {}): SessionServer {
   const server = new McpServer({ name: "tinyfab", version: VERSION });
+  const replyWaitMs = opts.replyWaitMs ?? REPLY_WAIT_MS;
+  /** The reply when checks outlive the reply wait: the task as recorded now and the checks done so far. */
+  const stillChecking = (taskId: number) => {
+    const t = engine.getTask(taskId);
+    const latest = t.attempts.at(-1) as { id: number; checks: { name: string; type: string; status: string; output: string | null }[] } | undefined;
+    return {
+      attempt_id: latest?.id ?? null,
+      task: t.task,
+      checks_running: true,
+      checks: (latest?.checks ?? []).map((c) => ({ name: c.name, type: c.type, status: c.status, output: c.output })),
+      next: `Checks are still running; the result is recorded either way. Follow it with task_get ${taskId}; do not submit again.`,
+    };
+  };
   let agentId: string | null = null;
   let agentName = "unregistered";
   // A session may register more than once; each id can hold work when the session ends.
@@ -259,7 +301,7 @@ export function createSessionServer(engine: Engine): SessionServer {
     "task_submit",
     {
       description:
-        "Ends your attempt. tinyfab stores the outputs as files, runs the station checks, then moves the task: next station, waiting for human approval, retry with feedback, or blocked. Report your cost if you know it.",
+        "Ends your attempt. tinyfab stores the outputs as files, runs the station checks, then moves the task: next station, waiting for human approval, retry with feedback, or blocked. If the checks take longer than about 20 s, the reply comes first with checks_running: true; the checks keep running and their result is recorded, so follow it with task_get and do not submit again. Report your cost if you know it.",
       inputSchema: {
         task_id: z.number().int(),
         outputs: z.record(z.string(), z.string()).describe("One entry per station output name; for kind file, the file path"),
@@ -272,7 +314,8 @@ export function createSessionServer(engine: Engine): SessionServer {
           .default({}),
       },
     },
-    ({ task_id, outputs, evidence, cost }) => run(() => engine.submit(needAgent(), task_id, outputs, evidence, cost)),
+    ({ task_id, outputs, evidence, cost }) =>
+      run(() => replyWithin(engine.submit(needAgent(), task_id, outputs, evidence, cost), replyWaitMs, () => stillChecking(task_id))),
   );
 
   server.registerTool(
@@ -301,7 +344,13 @@ export function createSessionServer(engine: Engine): SessionServer {
         comments: z.string().min(1),
       },
     },
-    ({ check_id, score, comments }) => run(() => engine.reportCheck(needAgent(), check_id, score, comments)),
+    ({ check_id, score, comments }) =>
+      run(() =>
+        replyWithin(engine.reportCheck(needAgent(), check_id, score, comments), replyWaitMs, () => {
+          const taskId = engine.taskOfCheck(check_id);
+          return { check: { id: check_id }, ...(taskId === null ? { checks_running: true } : stillChecking(taskId)) };
+        }),
+      ),
   );
 
   server.registerTool(

@@ -37,6 +37,8 @@ export interface ServerOptions {
   sessionGraceMs?: number;
   /** Where the built React UI is. Default: dist/ui next to the compiled server. */
   webDir?: string;
+  /** How long task_submit and check_report wait for checks before answering. Default 20 s. */
+  replyWaitMs?: number;
 }
 
 /** Default grace before a session whose connections all dropped is ended. */
@@ -104,7 +106,7 @@ export async function startServer(engine: Engine, port: number, host = "127.0.0.
       if (req.method !== "POST" || sessionId || !isInitializeRequest(body)) {
         return send(res, 400, { jsonrpc: "2.0", error: { code: -32000, message: "No valid session. Send an initialize request first." }, id: null });
       }
-      const session = createSessionServer(engine);
+      const session = createSessionServer(engine, { replyWaitMs: opts.replyWaitMs });
       const created: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({
         sessionIdGenerator: () => randomUUID(),
         enableDnsRebindingProtection: true,
