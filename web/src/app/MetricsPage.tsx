@@ -35,6 +35,18 @@ export function MetricsPage({ metrics, now }: { metrics: Metrics | null; now?: n
           More
         </CollapsibleTrigger>
         <CollapsibleContent>
+          {m.byRole ? (
+            <section>
+              <h2 className="label">Cost by role</h2>
+              <DataTable t={m.byRole} />
+            </section>
+          ) : null}
+          {m.retries ? (
+            <section>
+              <h2 className="label">What retries cost</h2>
+              <DataTable t={m.retries} />
+            </section>
+          ) : null}
           {m.agents || m.retired ? (
             <section>
               <h2 className="label">
@@ -46,18 +58,6 @@ export function MetricsPage({ metrics, now }: { metrics: Metrics | null; now?: n
                 ) : null}
               </h2>
               {m.agents ? <DataTable t={m.agents} /> : null}
-            </section>
-          ) : null}
-          {m.byRole ? (
-            <section>
-              <h2 className="label">Cost by role</h2>
-              <DataTable t={m.byRole} />
-            </section>
-          ) : null}
-          {m.retries ? (
-            <section>
-              <h2 className="label">What retries cost</h2>
-              <DataTable t={m.retries} />
             </section>
           ) : null}
         </CollapsibleContent>
