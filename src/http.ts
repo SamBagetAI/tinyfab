@@ -18,7 +18,7 @@ export interface RunningServer {
 const HERE = dirname(fileURLToPath(import.meta.url));
 /** The React UI, built by `npm run build:ui` into dist/ui, next to this file once compiled. */
 const WEB_DIR = join(HERE, "ui");
-/** The classic UI (plain files in ui/), served under /classic/ until task 29 removes it. */
+/** The classic UI (plain files in ui/), served under /classic/ until its tests and docs move to the React UI. */
 const UI_DIR = join(HERE, "..", "ui");
 const STATIC: Record<string, [file: string, type: string]> = {
   "/classic/": ["index.html", "text/html; charset=utf-8"],
@@ -213,7 +213,11 @@ function readJson(req: IncomingMessage): Promise<unknown> {
     req.setEncoding("utf8");
     req.on("data", (c: string) => {
       data += c;
-      if (data.length > 10_000_000) reject(new Error("body too large"));
+      if (data.length > 10_000_000) {
+        req.removeAllListeners("data");
+        req.destroy();
+        reject(new Error("body too large"));
+      }
     });
     req.on("end", () => {
       try {

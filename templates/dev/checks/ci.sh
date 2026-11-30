@@ -22,7 +22,17 @@ if ! sha=$(git rev-parse --verify --quiet "refs/heads/$branch^{commit}"); then
   exit 2
 fi
 
-remote=$(git ls-remote origin "refs/heads/$branch" 2>/dev/null | cut -f1 || true)
+# A network blip should not fail the work: try origin three times before giving up.
+tries=0
+until listed=$(git ls-remote origin "refs/heads/$branch" 2>/dev/null); do
+  tries=$((tries + 1))
+  if [ "$tries" -ge 3 ]; then
+    echo "Could not reach origin to check branch \"$branch\" (network or sign-in). Nothing is wrong with the work itself."
+    exit 2
+  fi
+  sleep 10
+done
+remote=$(printf '%s\n' "$listed" | cut -f1)
 if [ -z "$remote" ]; then
   echo "Branch \"$branch\" is not on origin. Push your branch (git push -u origin $branch), never main."
   exit 1

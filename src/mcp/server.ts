@@ -328,7 +328,7 @@ export function createSessionServer(engine: Engine, opts: SessionOptions = {}): 
     ({ role, wait_seconds }, extra) =>
       run(async () => {
         const id = needAgent();
-        const claim = await waitFor(() => engine.claimCheck(id, role), wait_seconds, extra);
+        const claim = await waitFor(() => engine.claimCheck(id, role, registered), wait_seconds, extra);
         return claim ?? { check: null, message: `No pending check for your roles${waited(wait_seconds)}.` };
       }),
   );
@@ -393,8 +393,12 @@ export function createSessionServer(engine: Engine, opts: SessionOptions = {}): 
 
   server.registerTool(
     "task_cancel",
-    { description: "Cancels a task.", inputSchema: { task_id: z.number().int(), reason: z.string() } },
-    ({ task_id, reason }) => run(() => engine.cancel(actor(), task_id, reason)),
+    { description: "Cancels a task. Needs agent_register first.", inputSchema: { task_id: z.number().int(), reason: z.string() } },
+    ({ task_id, reason }) =>
+      run(() => {
+        needAgent();
+        return engine.cancel(actor(), task_id, reason);
+      }),
   );
 
   server.registerTool(

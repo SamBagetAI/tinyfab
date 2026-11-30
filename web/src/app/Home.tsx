@@ -5,7 +5,7 @@
 // needs you (else the first with work). Read-only.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ago, type Board, type Card, type Column, columnsModel, doneCountOf, SHIPPED, startColumn } from "@/lib/board";
-import { taskHref } from "./TaskPage";
+import { hrefOf } from "@/lib/route";
 
 export interface Factory {
   name?: string;
@@ -77,7 +77,7 @@ function TaskCard({ card, now }: { card: Card; now: number }) {
   const age = card.since ? ago(card.since, now) : "";
   const noteAge = card.noteAt ? ago(card.noteAt, now) : "";
   return (
-    <a className={`card ${card.marker}`} href={taskHref(card.id)} title={card.brief}>
+    <a className={`card ${card.marker}`} href={hrefOf.task(card.id)} title={card.brief}>
       <span className="card-top">
         <span className="id">#{card.id}</span>
         {needs ? <span className="needs-tag">Needs you</span> : null}
@@ -109,7 +109,7 @@ function TaskCard({ card, now }: { card: Card; now: number }) {
 
 function ShippedCard({ card }: { card: Card }) {
   return (
-    <a className="card shipped" href={taskHref(card.id)} title={card.brief}>
+    <a className="card shipped" href={hrefOf.task(card.id)} title={card.brief}>
       <span className="card-top">
         <span className="id">#{card.id}</span>
       </span>

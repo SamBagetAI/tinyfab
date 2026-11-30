@@ -84,12 +84,14 @@ stations:
 | Type | Run by | Passes when | Agents see |
 |---|---|---|---|
 | `command` | tinyfab, in the project folder | the command exits 0 | its output |
-| `judge` | another agent with the given role, never the one that did the work | its score meets `pass` | the judge's comments |
+| `judge` | another agent with the given role, never one that did the work (not the same agent, name, MCP session or Claude Code session) | its score meets `pass` | the judge's comments |
 | `holdout` | tinyfab, with files outside the project | the scorer prints `{"pass": true}` | only the score and a one-line summary |
 
 Commands get each output as a file path in `TINYFAB_OUTPUT_<NAME>`, and the outputs of earlier
 stations (the latest passed attempt at each) in `TINYFAB_UPSTREAM_<STATION>_<NAME>`, for example
 `TINYFAB_UPSTREAM_BUILD_BRANCH` at the test station. Names are upper case with `-` turned into `_`.
+A command runs in its own process group: at `timeout_s` the whole tree (the shell and everything it
+started, like `npm test` or `gh`) is stopped, so a hung test never keeps a task in `checking`.
 Holdout scorers get their files in `TINYFAB_HOLDOUT_DIR`. Optional outputs the agent did not send
 get a path too: a command check that passes may write one, and tinyfab stores what it wrote as that
 output (replacing what the agent sent, if anything) and records an `output_written` event. In the dev template,
@@ -99,7 +101,8 @@ output, so builders do not paste it. It fails on an empty diff or one over 60000
 (`--max-chars N` to change it).
 
 `checks/ci.sh` (dev template) waits for GitHub Actions on the build branch. It fails if
-`origin/<branch>` is missing or not at the local commit ("push your branch"), then polls
+`origin/<branch>` is missing or not at the local commit ("push your branch"; when origin cannot be
+reached after three tries, it says so instead), then polls
 `gh run list` for runs on that exact commit and passes once all of them succeeded. A failed run
 fails the check with the run link and the tail of the failed steps' log, which goes back to the
 builder. It needs `gh` installed and signed in, and a workflow that runs on push to any branch.
@@ -123,8 +126,10 @@ check can take 20 minutes), the reply comes first with the task in `checking`,
 server and their results land on the task with their events, as usual: follow them with `task_get`
 or on the task page, and do not submit again. The submit itself is recorded before any check
 starts, so a dropped call never loses the work. If a check run ends with an unexpected error,
-tinyfab records a `checks_error` event and fails the attempt with that message, so a task never
-stays in `checking` silently. When `tinyfab serve` starts, tasks left in `checking` by a stop
+tinyfab records a `checks_error` event and fails the attempt with that message (or blocks the task
+when its station left the factory meanwhile), so a task never stays in `checking` silently. A task
+cancelled while a check runs stays cancelled: the check's result is recorded with a
+`check_result_ignored` event and nothing moves. When `tinyfab serve` starts, tasks left in `checking` by a stop
 (and not waiting for a judge) get their remaining checks run again, from after the last recorded
 one, with a `checks_resumed` event. Measured cost is read from the transcript as a stream, so a
 large transcript never pauses the server for other agents.
@@ -173,7 +178,7 @@ Agents start with `agent_register` (a name and the roles it works; Claude Code s
 | Tool | For |
 |---|---|
 | `agent_register`, `factory_describe` | joining and reading the factory |
-| `task_create`, `task_list`, `task_get`, `trace_get`, `task_cancel` | tasks |
+| `task_create`, `task_list`, `task_get`, `trace_get`, `task_cancel` (after `agent_register`) | tasks |
 | `task_claim`, `task_heartbeat`, `task_title`, `task_release`, `task_submit` | doing the work at a station (`task_claim` can wait for work, see below) |
 | `check_claim`, `check_report` | judging someone else's work (`check_claim` can wait too) |
 | `failure_tag` | saying why an attempt failed |

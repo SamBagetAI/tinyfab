@@ -7,7 +7,7 @@ import { floorModel, type Metrics } from "@/floor/model";
 import type { Live } from "@/lib/api";
 import { type Board, doneCountOf } from "@/lib/board";
 import type { Factory } from "./Home";
-import { taskHref } from "./TaskPage";
+import { hrefOf } from "@/lib/route";
 
 /** The live stream counts as down once it has not been live for this long. */
 const STREAM_GRACE_MS = 10_000;
@@ -31,7 +31,7 @@ export function FloorStrip({ board, factory, metrics, error, live }: { board: Bo
   const streamDown = useStreamDown(live);
   return (
     <section className="floor-wrap strip" aria-label="Factory floor">
-      {error || streamDown ? <FloorError message={error ?? "live updates stopped"} /> : floor ? <Floor model={floor} taskHref={taskHref} /> : null}
+      {error || streamDown ? <FloorError message={error ?? "live updates stopped"} /> : floor ? <Floor model={floor} taskHref={hrefOf.task} /> : null}
     </section>
   );
 }
