@@ -23,7 +23,7 @@ tinyfab runs the checks, sends failures back with feedback, and stops at your ga
 - **Any kind of work.** Posts and emails, code, research: you define the stations in one file.
 - **The builder never grades itself.** Scripts, judge agents with your rubric, and hidden tests the
   agents cannot see.
-- **One card at each gate.** What changes, your conditions, the checks, the risk, a recommendation.
+- **One card at each gate.** Impact (for you, the code, the rest), what changes, your conditions, the checks, the risk, a recommendation.
   The details fold away.
 - **Nothing leaves without you.** tinyfab never publishes, sends, merges or deploys.
 - **Everything is traced.** Every attempt, check and decision, with costs, in a live read-only UI.

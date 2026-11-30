@@ -88,7 +88,7 @@ export type OutputSpec = Station["outputs"][number];
 
 export const DECISION_OUTPUT = "decision";
 /** Headings a decision card must have, in this order. */
-export const DECISION_SECTIONS = ["What changes", "Your conditions", "Risk", "Recommendation"] as const;
+export const DECISION_SECTIONS = ["Impact", "What changes", "Your conditions", "Risk", "Recommendation"] as const;
 
 /** Check types this version can run. Others validate but are refused at load. */
 export const SUPPORTED_CHECKS: ReadonlySet<Check["type"]> = new Set(["command", "judge", "holdout"]);

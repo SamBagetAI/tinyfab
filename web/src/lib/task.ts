@@ -37,7 +37,14 @@ export interface TaskView {
   found_in: { id: number; brief: string; title?: string | null; state: string } | null;
   follow_ups: { id: number; brief: string; title?: string | null; station: string; state: string }[];
   gate: {
-    card: { station: string; by: string | null; sections: Record<string, string>; work: { name: string; text: string }[] } | null;
+    card: {
+      station: string;
+      by: string | null;
+      sections: Record<string, string>;
+      /** The three labelled Impact lines, or null (free text or an old card without Impact). */
+      impact?: { for_you: string; code: string; other: string } | null;
+      work: { name: string; text: string }[];
+    } | null;
     checks: ViewCheck[];
     all_checks_passed: boolean;
     size: { files: number; added: number; removed: number } | null;
@@ -114,6 +121,20 @@ const plain = (line: string) => line.replace(/^#+\s*|^[-*]\s+/, "").replace(/\*\
 
 const MISSING = "Not written by the agent.";
 
+/**
+ * The Impact section as the first facts: three rows when its lines are labelled, else one row with
+ * the text. An old card without Impact gives no rows and no warning.
+ */
+export function impactFacts(card: NonNullable<TaskView["gate"]["card"]>): Fact[] {
+  if (card.impact) return [
+    { k: "For you", v: card.impact.for_you },
+    { k: "Code", v: card.impact.code },
+    { k: "Other", v: card.impact.other },
+  ];
+  const text = card.sections.Impact?.trim();
+  return text ? [{ k: "Impact", v: text }] : [];
+}
+
 export function taskModel(view: TaskView): TaskModel {
   const { task, gate } = view;
   const { title } = taskTitle(task);
@@ -133,6 +154,7 @@ export function taskModel(view: TaskView): TaskModel {
       headline: rec || `Approve the ${task.station}: ${title}`,
       facts: gate.card
         ? [
+            ...impactFacts(gate.card),
             { k: "What changes", v: sections["What changes"]?.trim() || MISSING },
             { k: "Risk", v: sections.Risk?.trim() || MISSING },
             { k: "Checks", v: summary },

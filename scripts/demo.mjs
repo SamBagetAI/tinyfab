@@ -29,7 +29,7 @@ const reviewer = e.registerAgent("reviewer-1", ["reviewer"]);
 const you = e.registerAgent("you", []);
 
 const card = (what, risk, rec) =>
-  `## What changes\n${what}\n\n## Your conditions\n- No invented personal claims: met. Every sentence comes from the brief; the claims judge gave 5/5.\n\n## Risk\n${risk}\n\n## Recommendation\n${rec}`;
+  `## Impact\n- For you: ${what}\n- Code: none, this is a draft.\n- Other: nothing is posted until you post it.\n\n## What changes\n${what}\n\n## Your conditions\n- No invented personal claims: met. Every sentence comes from the brief; the claims judge gave 5/5.\n\n## Risk\n${risk}\n\n## Recommendation\n${rec}`;
 const gradeAll = async (score = 5) => {
   for (let c = e.claimCheck(reviewer.id); c; c = e.claimCheck(reviewer.id)) {
     await e.reportCheck(reviewer.id, c.check.id, c.check.name === "voice" ? Math.min(score, 4) : score, "Every sentence traces to the brief.");

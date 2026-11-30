@@ -144,7 +144,7 @@ function History({ view }: { view: TaskView }) {
   const plan = latestPlan(view);
   const checks = view.attempts.flatMap((a) => (a.checks ?? []).map((c) => ({ ...c, station: a.station, n: a.n })));
   const card = view.gate.card;
-  const cardExtra = card ? Object.entries(card.sections).filter(([k]) => !["What changes", "Risk", "Recommendation"].includes(k)) : [];
+  const cardExtra = card ? Object.entries(card.sections).filter(([k]) => !["Impact", "What changes", "Risk", "Recommendation"].includes(k)) : [];
   const links = (view.found_in ? 1 : 0) + view.follow_ups.length;
   return (
     <Collapsible className="more">

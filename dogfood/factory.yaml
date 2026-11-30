@@ -26,7 +26,7 @@ stations:
     outputs:
       - { name: plan, kind: text }
     gate: human                    # you approve the plan before any code is written
-    decision_card: true            # with a short card: what changes, risk, recommendation
+    decision_card: true            # with a short card: impact, what changes, risk, recommendation
 
   - id: build
     role: builder

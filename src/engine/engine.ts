@@ -825,7 +825,13 @@ export class Engine {
       const p = join(this.root, file);
       return existsSync(p) ? readFileSync(p, "utf8") : "";
     };
-    let card: { station: string; by: string | null; sections: Record<string, string>; work: { name: string; text: string }[] } | null = null;
+    let card: {
+      station: string;
+      by: string | null;
+      sections: Record<string, string>;
+      impact: Impact | null;
+      work: { name: string; text: string }[];
+    } | null = null;
     let size: { files: number; added: number; removed: number } | null = null;
     for (const a of latest) {
       const index: Record<string, string> = a.outputs_index_json ? JSON.parse(a.outputs_index_json) : {};
@@ -836,7 +842,9 @@ export class Engine {
           .filter((o) => o.kind === "text" && o.name !== DECISION_OUTPUT && index[o.name])
           .map((o) => ({ name: o.name, text: read(index[o.name]!) }))
           .filter((o) => o.text.length <= 2000);
-        card = { station: a.station, by: a.agent, sections: parseCard(read(index[DECISION_OUTPUT])), work };
+        // Old cards (before Impact) are only parsed here, never re-checked: they still show.
+        const sections = parseCard(read(index[DECISION_OUTPUT]));
+        card = { station: a.station, by: a.agent, sections, impact: parseImpact(sections.Impact), work };
       }
       const station = this.factory.stations.find((s) => s.id === a.station);
       const diff = station?.outputs.find((o) => o.kind === "diff");
@@ -1220,6 +1228,11 @@ function readVerdict(output: string, exitOk: boolean): { pass: boolean; score: n
 
 export const DECISION_FORMAT = `Write the \`decision\` output as a short decision card for the human, in this exact shape (plain words, a few lines each):
 
+## Impact
+- For you: one line on what a person using the product sees or does differently.
+- Code: one line on which parts of the code change, and how big.
+- Other: one line on docs, data, other agents or risk to running work. "none" is a fine answer.
+
 ## What changes
 One or two sentences: what is different for the user if this is approved.
 
@@ -1251,6 +1264,35 @@ export function parseCard(text: string): Record<string, string> {
     if (!out[k]) delete out[k];
   }
   return out;
+}
+
+export interface Impact {
+  for_you: string;
+  code: string;
+  other: string;
+}
+
+const IMPACT_LABELS: [keyof Impact, RegExp][] = [
+  ["for_you", /^for you$/i],
+  ["code", /^code$/i],
+  ["other", /^other$/i],
+];
+
+/**
+ * Reads the three labelled lines of an Impact section ("- For you: ...", "- Code: ...", "- Other: ...").
+ * Returns null when any of the three is missing, so free text is shown as it is.
+ */
+export function parseImpact(text: string | undefined): Impact | null {
+  if (!text) return null;
+  const out: Partial<Impact> = {};
+  for (const line of text.split("\n")) {
+    const m = /^\s*(?:[-*]\s+)?(?:\*\*)?([^:*]+?)(?:\*\*)?\s*:(?:\*\*)?\s*(.*)$/.exec(line);
+    if (!m) continue;
+    const key = IMPACT_LABELS.find(([, re]) => re.test(m[1]!.trim()))?.[0];
+    const value = m[2]!.trim();
+    if (key && value && out[key] === undefined) out[key] = value;
+  }
+  return out.for_you && out.code && out.other ? (out as Impact) : null;
 }
 
 function diffSize(diff: string): { files: number; added: number; removed: number } {
