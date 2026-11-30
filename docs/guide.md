@@ -313,9 +313,9 @@ repeated lines grouped as "×3", and "show all" for the rest. The page refreshes
 **Metrics** leads with three numbers: tasks shipped in the last 7 days, the share of station visits
 whose first attempt passed, and the measured cost (or the reported cost, labelled so, when nothing
 was measured). Below them, one bar per agent station for its first-try pass rate. A closed **More**
-holds the agents (active ones only; "show N retired" adds agents not seen for 24 hours, each with
-its shipped count and first-try streak), cost by role and what retries cost; an empty table is not
-shown. `/api/metrics` still has everything else (time per station, checks, failures by root cause,
+holds cost by role and what retries cost first, then the agents (active ones only; "show N retired"
+adds agents not seen for 24 hours, each with its shipped count and first-try streak); an empty table
+is not shown. `/api/metrics` still has everything else (time per station, checks, failures by root cause,
 cost by task and judge checks), measured and reported kept apart (see [Cost](#cost)).
 
 **Factory** shows how the line is built: one card per station, in order, with its role's ant, its
