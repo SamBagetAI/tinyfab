@@ -2,7 +2,7 @@
 
 .dec { padding: 40px 24px 32px; max-width: 784px; }
 .dec-top { display: flex; align-items: center; gap: 10px; margin: 0; min-height: 22px; }
-.dec .tag { font: 700 11px/1 var(--mono); letter-spacing: 0.12em; background: var(--hat); color: #141414; padding: 5px 8px; }
+.dec .tag { font: 700 11px/1 var(--mono); letter-spacing: 0.12em; background: var(--hat); color: var(--ink); padding: 5px 8px; }
 .dec .meta { font: 400 12px var(--mono); color: var(--ink-3); }
 .dec h1 { font-weight: 800; font-size: 32px; line-height: 1.15; letter-spacing: -0.02em; margin: 16px 0 24px; overflow-wrap: anywhere; }
 
@@ -26,7 +26,7 @@
 .cmd code { font: 600 16px var(--mono); overflow-wrap: anywhere; user-select: all; }
 .cmd button {
   flex: none; min-width: 84px; min-height: 36px; padding: 0 12px; border: 0; cursor: pointer;
-  font: 700 11px var(--mono); letter-spacing: 0.1em; background: var(--hat); color: #141414;
+  font: 700 11px var(--mono); letter-spacing: 0.1em; background: var(--hat); color: var(--ink);
 }
 .cmd button:hover { filter: brightness(1.06); }
 .cmd button:active { filter: brightness(0.94); }

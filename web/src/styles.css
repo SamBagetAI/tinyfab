@@ -11,15 +11,15 @@
 @import "@fontsource/jetbrains-mono/latin-600.css";
 
 :root {
-  --paper: #f2efe6;
-  --paper-2: #fbfaf6;
+  --paper: #fafafa;
+  --paper-2: #ffffff;
   --ink: #141414;
-  --ink-2: #5a574f;
-  --ink-3: #8a867b;
-  --faint: rgba(20, 20, 20, 0.1);
-  --rule: rgba(20, 20, 20, 0.12);
+  --ink-2: #525252;
+  --ink-3: #737373;
+  --faint: #ececec;
+  --rule: #e6e6e6;
   --edge: rgba(20, 20, 20, 0.8);
-  --hover: rgba(20, 20, 20, 0.04);
+  --hover: rgba(0, 0, 0, 0.04);
   --hat: #fab219; /* only for "needs you" */
   --hat-tint: rgba(250, 178, 25, 0.16);
   --hat-tint-hover: rgba(250, 178, 25, 0.24);
