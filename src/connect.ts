@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, watch, type FSWatcher } from "node:fs";
-import { request } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -8,6 +7,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult, type Tool } from "@modelcontextprotocol/sdk/types.js";
+import { findServer } from "./discovery.js";
 import { checkFactory } from "./factory/schema.js";
 import { FACTORY_CHECK_DESCRIPTION, HUMAN_TOOLS, VERSION } from "./mcp/server.js";
 
@@ -37,47 +37,6 @@ const FACTORY_CHECK_TOOL: Tool = {
   },
   annotations: { readOnlyHint: true },
 };
-
-export interface Health {
-  ok: boolean;
-  version: string;
-  root: string;
-}
-
-/** GET /health of a local server, or null when nothing tinyfab answers there. */
-export function health(port: number, timeoutMs = 1500): Promise<Health | null> {
-  return new Promise((ok) => {
-    const req = request({ host: "127.0.0.1", port, path: "/health", headers: { host: `127.0.0.1:${port}` }, timeout: timeoutMs }, (res) => {
-      let body = "";
-      res.setEncoding("utf8");
-      res.on("data", (c: string) => (body += c));
-      res.on("end", () => {
-        try {
-          const h = JSON.parse(body) as Health;
-          ok(res.statusCode === 200 && h.ok ? h : null);
-        } catch {
-          ok(null);
-        }
-      });
-    });
-    req.on("timeout", () => req.destroy());
-    req.on("error", () => ok(null));
-    req.end();
-  });
-}
-
-/** The server that runs for this folder now, read from .tinyfab/server.json and checked with /health. */
-export async function findServer(root: string): Promise<{ port: number; version: string } | null> {
-  let port: number;
-  try {
-    port = (JSON.parse(readFileSync(join(root, ".tinyfab", "server.json"), "utf8")) as { port: number }).port;
-  } catch {
-    return null;
-  }
-  if (!Number.isInteger(port)) return null;
-  const h = await health(port);
-  return h && resolve(h.root) === resolve(root) ? { port, version: h.version } : null;
-}
 
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
