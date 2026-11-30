@@ -1,5 +1,6 @@
-// The home status list, as a pure model: /api/board (and the done count from /api/factory) in,
-// groups of rows out. No DOM, no fetch, so it is tested on its own (test/web-board.test.ts).
+// The page models of the line, pure: /api/board (and the done count from /api/factory) in,
+// the column board (columnsModel) and the status list (listModel) out. No DOM, no fetch, so they
+// are tested on their own (test/web-board.test.ts).
 
 export type TaskState = "queued" | "working" | "checking" | "awaiting_approval" | "blocked" | "done" | "cancelled";
 
@@ -193,4 +194,101 @@ export function listModel(board: Board, doneCount?: number, recentShipped = 5): 
 export function doneCountOf(factory: { stations?: { counts?: Record<string, number> }[] } | null | undefined): number | undefined {
   if (!factory?.stations) return undefined;
   return factory.stations.reduce((n, s) => n + (s.counts?.done ?? 0), 0);
+}
+
+// ---------- the column board (Home) ----------
+
+/** One card on the board: a task at its station. */
+export interface Card {
+  id: number;
+  title: string;
+  brief: string;
+  from: number | null;
+  marker: Marker;
+  /** The status in words ("building", "approve the plan") and the agent holding it. */
+  state: string;
+  who: string | null;
+  /** When the task entered this station, for "4m at this station". */
+  since: string | null;
+  /** What the agent last said it is doing, and when; working cards only. */
+  note: string | null;
+  noteAt: string | null;
+  /** The first line of the decision card's Recommendation; cards that need you only. */
+  recommendation: string | null;
+}
+
+export interface Column {
+  /** The station id, or SHIPPED for the last column. */
+  id: string;
+  /** "Your desk" for a station only a person works, else the station id. */
+  title: string;
+  role: string | null;
+  /** A station only a person works (a human gate with no agent role). */
+  desk: boolean;
+  /** Tasks in the column; for Shipped, the store's done count. */
+  count: number;
+  cards: Card[];
+}
+
+export const DESK_TITLE = "Your desk";
+
+const ORDER: Record<Marker, number> = { needs: 0, working: 1, waiting: 2 };
+
+/**
+ * The board: one column per station in factory order, then Shipped (the latest done tasks).
+ * In a column, cards that need you come first, then working, then waiting, each in the board's order.
+ * Cancelled tasks and tasks at a station the factory no longer has are left out.
+ */
+export function columnsModel(board: Board, doneCount?: number, recentShipped = 5): Column[] {
+  const stations = board.stations ?? [];
+  const tasks = (board.tasks ?? []) as (BoardTask & { recommendation?: string | null })[];
+  const columns: Column[] = stations.map((s) => {
+    const desk = s.gate === "human" && !s.role;
+    const cards: Card[] = [];
+    for (const t of tasks) {
+      if (t.station !== s.id) continue;
+      const marker = markerOf(t.state);
+      if (!marker) continue;
+      const { title, from } = taskTitle(t);
+      const { state, who } = stateWords(t);
+      const note = t.state === "working" && t.progress_note ? t.progress_note : null;
+      cards.push({
+        id: t.id,
+        title,
+        brief: t.brief,
+        from,
+        marker,
+        state,
+        who,
+        since: t.entered_at ?? null,
+        note,
+        noteAt: note ? (t.progress_at ?? null) : null,
+        recommendation: marker === "needs" ? (t.recommendation ?? null) : null,
+      });
+    }
+    cards.sort((a, b) => ORDER[a.marker] - ORDER[b.marker]); // stable: keeps the board's order inside a group
+    return { id: s.id, title: desk ? DESK_TITLE : s.id, role: s.role ?? null, desk, count: cards.length, cards };
+  });
+  const list = listModel(board, doneCount, recentShipped);
+  columns.push({
+    id: SHIPPED,
+    title: "Shipped",
+    role: null,
+    desk: false,
+    count: list.shipped.count,
+    cards: list.shipped.recent.map((r) => ({
+      id: r.id,
+      title: r.title,
+      brief: r.brief,
+      from: null,
+      marker: "waiting" as const,
+      state: "shipped",
+      who: null,
+      since: null,
+      note: null,
+      noteAt: null,
+      recommendation: null,
+    })),
+  });
+  return columns;
 }

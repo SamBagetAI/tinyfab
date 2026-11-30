@@ -189,8 +189,8 @@ or change it with `task_title` (the plan station asks the planner to do so when 
 an unclear one). A title is one line of at most 80 characters; an empty one clears it. Each change
 is a `task_titled` event with the old and the new title.
 
-The home list, the shipped list, the floor crates, the task page and its follow-up links show the
-title, with the brief behind it (the row's tooltip and the Brief part of the task page). Old tasks
+The board cards, the Shipped column, the floor crates, the task page and its follow-up links show the
+title, with the brief behind it (the card's tooltip and the Brief part of the task page). Old tasks
 without a title show the first line of their brief instead.
 
 ### Work found along the way
@@ -258,8 +258,8 @@ claims and leases stand as before.
 
 Agents should still call `task_heartbeat` on long work. Pass a short `note` (at most 200
 characters, for example "running tests" or "rebasing onto main") to say what you are doing now: it
-is recorded as a `task_progress` event, and the home list shows the latest note of the current
-attempt and its age on the working row, after the title ("running tests · 40s ago"; not on a phone). The note is the agent's own
+is recorded as a `task_progress` event, and the board shows the latest note of the current
+attempt and its age on the working card, under the title ("running tests · 40s ago"). The note is the agent's own
 words, not checked by tinyfab. A new claim starts without the last agent's note. A heartbeat without a note records nothing. A client that never opens the event stream
 and never sends DELETE is not noticed when it goes away; its work comes back when the lease ends. A
 living agent whose connection is gone for over 60 s (a laptop asleep) loses its claim: its submit is
@@ -307,16 +307,26 @@ Agents often cannot see their own token use, so tinyfab can measure it for Claud
 
 ## The UI
 
-`http://127.0.0.1:4317/`, read-only and live. **Floor** (home): the factory floor, then every task
-in a short list grouped by status: **Needs you** (waiting for your approval, or blocked), **Working**
-(an agent holds it, or its checks run) and **Waiting for an agent** (queued). Each row has the task
-number, a one-line title (the brief's first sentence; "Found while working on task N:" becomes a
-small "from #N"), a track with one cell per station plus "shipped" (filled behind, tall at the
-current station: yellow when it needs you, outlined when queued) and the status in words ("approve
-the plan", "building · builder-n", "queued for test"). Done tasks are one "N shipped" line that opens
-on the last 5. On a phone the track hides and the status is one word.
+`http://127.0.0.1:4317/`, read-only and live. The tabs are Board, Floor, Metrics and Factory.
 
-**Task** (`#/task/N`, opened from a row or a box on the floor) leads with the decision. A task that
+**Board** (home, `#/`): the line as columns, one per station in factory order, then **Shipped**.
+Each column header has the station, its count and its role. A station only you work (a human gate
+with no agent role, like merge-ready in the dev template) is titled **Your desk**, with the station
+under it, and has a yellow tint. Each task is a card in its station's column: its number, its title
+("Found while working on task N:" becomes a small "from #N"), a mark and its status in words
+("approve the plan", "building · builder-n", "queued for test") and how long it has been at this
+station ("4m"). A card that needs you (waiting for your approval, or blocked) has the yellow NEEDS
+YOU tag and the first line of the agent's Recommendation, in whatever column it sits; yellow means
+only that. A working card shows the agent's latest progress note and its age. In a column, cards
+that need you come first, then working (an agent holds it, or its checks run), then waiting
+(queued). Shipped holds the done count and the last 5 done tasks. On a phone the columns scroll
+sideways, one column per screen, snapping into place; the page itself never scrolls sideways.
+Nothing on the board can be dragged or changed.
+
+**Floor** (`#/floor`): the animated factory floor, described below. It shows the same facts as the
+board, as a line of ants and crates.
+
+**Task** (`#/task/N`, opened from a card or a box on the floor) leads with the decision. A task that
 waits for you has a yellow NEEDS YOU tag, the agent's Recommendation as the headline, three short
 rows (What changes, Risk, Checks) and one command to say to your agent, `approve task N` (or
 `unblock task N` for a blocked task), with a COPY button. The page never approves anything itself:
@@ -360,7 +370,7 @@ The tinyfab ant is the logo and the tab icon. An empty board shows the ant and a
 start, and the live dot becomes a small bobbing ant while a task is being worked or checked (it
 stays still when the system asks for reduced motion).
 
-The home floor (`web/src/floor`) is one conveyor belt with a numbered column per agent station
+The floor (`web/src/floor`, on the Floor tab) is one conveyor belt with a numbered column per agent station
 ("01 PLAN"), then one **YOUR DESK**, then "SHIPPED". Every open task is a crate with its number,
 linked to the task, oldest first, at most 3 per column and then one "+N" crate. Every task that waits
 for you sits at your desk, whatever gate it came from (a brief or plan to approve, a blocked task, a
