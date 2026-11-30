@@ -422,6 +422,26 @@ agent that reconnects keeps its record:
   in the server's local time zone. Shown on agent stations only: your desk records approvals, not
   attempts.
 
+## The speed line
+
+[speed/](../speed) is a second factory this repo runs on itself: one task is one idea for making
+the UI lighter to load, without changing how it looks. It is the dogfood line with two more command
+checks at `build`, both run by tinyfab on a clean checkout of the branch and compared with `main`:
+
+| Check | Passes when | Prints |
+|---|---|---|
+| `weight` | a first visit sends no more bytes than on `main` | JavaScript, CSS and HTML (gzipped), fonts (woff2) and the total, before and after |
+| `looks` | board, metrics, factory and a task page match `main` pixel for pixel, on a desktop and on a phone, apart from rendering noise (under 0.05% of a picture) | each picture as `same` or `DIFFERENT`, and where the two versions were kept |
+
+```bash
+node dist/cli.js serve --dir speed --port 4318
+```
+
+Both sides show the same made-up tasks (`scripts/demo.mjs`) at the same frozen time. `looks` needs
+Google Chrome. The scripts are read from `speed/checks/` in your folder, not from the branch, so a
+builder cannot change what measures its work. The pictures do not prove the UI still behaves the
+same: that is the tester's job. The build of `main` is kept in the temp folder, one per commit.
+
 ## Develop
 
 ```bash
