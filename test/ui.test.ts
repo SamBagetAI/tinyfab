@@ -86,18 +86,10 @@ describe("read-only UI server", () => {
     expect((await get("/api/tasks/999")).status).toBe(404);
   });
 
-  it("serves the classic UI files under /classic/ and stays read-only and local", async () => {
+  it("stays read-only and local", async () => {
     running = await startServer(makeEngine(tempProject()), 0);
-    const html = await get("/classic/").then((r) => r.text());
-    expect(html).toContain('<script src="/app.js">');
-    expect((await get("/app.js")).headers.get("content-type")).toContain("javascript");
-    expect((await get("/app.css")).status).toBe(200);
-    const floor = await get("/floor.js");
-    expect(floor.headers.get("content-type")).toContain("javascript");
-    expect(await floor.text()).toContain("export function floorSvg");
-    expect(await get("/app.js").then((r) => r.text())).toContain('import("/floor.js")');
-    expect((await fetch(`http://127.0.0.1:${running.port}/floor.js`, { method: "POST" })).status).toBe(405);
     expect((await fetch(`http://127.0.0.1:${running.port}/api/board`, { method: "POST" })).status).toBe(405);
+    expect((await get("/classic/")).status).toBe(404); // the classic UI is gone
 
     // A request whose Host is not this machine is refused (DNS rebinding).
     const status = await new Promise<number>((resolve) => {
@@ -106,29 +98,11 @@ describe("read-only UI server", () => {
     expect(status).toBe(403);
   });
 
-  it("serves the tinyfab ant as the logo, the favicon and the empty board", async () => {
-    running = await startServer(makeEngine(tempProject()), 0);
-    const ant = await get("/ant.svg");
-    expect(ant.status).toBe(200);
-    expect(ant.headers.get("content-type")).toBe("image/svg+xml");
-    expect(await ant.text()).toContain("prefers-reduced-motion");
-    const mark = await get("/ant-mark.svg");
-    expect(mark.status).toBe(200);
-    expect(mark.headers.get("content-type")).toBe("image/svg+xml");
-    expect(await mark.text()).not.toContain("animation");
-
-    const html = await get("/classic/").then((r) => r.text());
-    expect(html).toContain('<link rel="icon" href="/ant-mark.svg" type="image/svg+xml" />');
-    expect(html).toContain('<img src="/ant-mark.svg" alt=""');
-
-    const js = await get("/app.js").then((r) => r.text());
-    expect(js).toContain("Nothing on the line yet. Ask your agent to create a task.");
-    expect(js).toContain('liveEl.classList.toggle("busy"');
-    const css = await get("/app.css").then((r) => r.text());
-    expect(css).toMatch(/prefers-reduced-motion: reduce\) \{ \.live\.on\.busy::before \{ animation: none/);
-
-    // Still read-only: the new files answer GET only.
-    expect((await fetch(`http://127.0.0.1:${running.port}/ant.svg`, { method: "POST" })).status).toBe(405);
+  it("ships the tinyfab ant mark as the tab icon, still", () => {
+    expect(readFileSync("web/index.html", "utf8")).toContain('<link rel="icon" href="/ant-mark.svg" type="image/svg+xml" />');
+    const mark = readFileSync("web/public/ant-mark.svg", "utf8");
+    expect(mark).toContain("<svg");
+    expect(mark).not.toContain("animation");
   });
 
   it("serves the built React UI at / from the files on disk", async () => {
@@ -159,12 +133,6 @@ describe("read-only UI server", () => {
     expect((await get("/nope")).status).toBe(404);
     expect((await fetch(`http://127.0.0.1:${running.port}/`, { method: "POST" })).status).toBe(405);
     expect((await fetch(`http://127.0.0.1:${running.port}/assets/index-abc.js`, { method: "POST" })).status).toBe(405);
-    expect((await fetch(`http://127.0.0.1:${running.port}/classic/`, { method: "POST" })).status).toBe(405);
-
-    // The classic UI is still served until its files are removed.
-    const classic = await get("/classic");
-    expect(classic.url).toMatch(/\/classic\/$/);
-    expect(await classic.text()).toContain('<script src="/app.js">');
   });
 
   it("links to no classic page from the React UI", () => {

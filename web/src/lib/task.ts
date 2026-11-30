@@ -1,6 +1,7 @@
 // The task page (design mock v3, "A task waiting for you"), as a pure model: /api/tasks/:id in, the
 // decision first out. No DOM, no fetch, so it is tested on its own (test/web-task.test.ts).
 import { stateWords, taskTitle } from "./board";
+import { usd } from "./format";
 
 export interface ViewCheck {
   name: string;
@@ -243,7 +244,6 @@ export function logTail(text: string, n = 12): { lines: string[]; hidden: number
 
 // ---------- history ----------
 
-export const usd = (v: number) => (v < 0.01 && v > 0 ? "<$0.01" : `$${v.toFixed(2)}`);
 
 export function attemptCost(a: Pick<ViewAttempt, "measured_usd" | "cost_usd" | "measured_note">): string {
   const parts: string[] = [];

@@ -28,21 +28,33 @@ export function App() {
   const [metrics, setMetrics] = useState<Metrics | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // On each live event, fetch only what the open page shows: Home needs the board, the factory
+  // (its done count) and the metrics (the floor's labels); Metrics and Factory need their own data.
+  // The task page fetches its own task. The factory is also fetched once anywhere, for the tab title.
+  const page = route.page;
+  const haveFactory = factory !== null;
   useEffect(() => {
     let stale = false;
-    Promise.all([getJson<Board>("/api/board"), getJson<Factory & FactoryDescription>("/api/factory"), getJson<Metrics>("/api/metrics").catch(() => null)])
+    const wantBoard = page === "home";
+    const wantFactory = page === "home" || page === "factory" || !haveFactory;
+    const wantMetrics = page === "home" || page === "metrics";
+    Promise.all([
+      wantBoard ? getJson<Board>("/api/board") : null,
+      wantFactory ? getJson<Factory & FactoryDescription>("/api/factory") : null,
+      wantMetrics ? getJson<Metrics>("/api/metrics").catch(() => null) : undefined,
+    ])
       .then(([b, f, m]) => {
         if (stale) return;
-        setBoard(b);
-        setFactory(f);
-        setMetrics(m);
+        if (b) setBoard(b);
+        if (f) setFactory(f);
+        if (m !== undefined) setMetrics(m);
         setError(null);
       })
       .catch((e: Error) => !stale && setError(e.message));
     return () => {
       stale = true;
     };
-  }, [tick]);
+  }, [tick, page, haveFactory]);
 
   useEffect(() => {
     document.title = factory?.name ? `${factory.name} · tinyfab` : "tinyfab";

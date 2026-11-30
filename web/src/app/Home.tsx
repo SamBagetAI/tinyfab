@@ -4,7 +4,8 @@
 // On a phone the columns scroll sideways, one per screen, and the board opens on the column that
 // needs you (else the first with work). Read-only.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ago, type Board, type Card, type Column, columnsModel, doneCountOf, SHIPPED, startColumn } from "@/lib/board";
+import { type Board, type Card, type Column, columnsModel, doneCountOf, SHIPPED, startColumn } from "@/lib/board";
+import { ago } from "@/lib/format";
 import { hrefOf } from "@/lib/route";
 
 export interface Factory {

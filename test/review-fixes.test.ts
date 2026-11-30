@@ -68,3 +68,27 @@ describe("the size of a change", () => {
     expect(diffSize(diff)).toEqual({ files: 1, added: 1, removed: 2 });
   });
 });
+
+describe("the board card of a task at a gate", () => {
+  it("shows the Recommendation's first plain line, read without the whole gate view", async () => {
+    const root = tempProject("blank");
+    writeFileSync(
+      join(root, "factory.yaml"),
+      "version: 1\nname: t\nroles: { b: {} }\nstations:\n  - id: build\n    role: b\n    outputs: [{ name: diff, kind: diff }]\n    gate: human\n    decision_card: true\n",
+    );
+    const e = makeEngine(root);
+    const b = e.registerAgent("b", ["b"]);
+    const t = e.createTask("x", "issue");
+    e.claim(b.id, "b");
+    const card = [
+      "## Impact\n- For you: a.\n- Code: b.\n- Other: none.",
+      "## What changes\nIt works.",
+      "## Your conditions\nNone.",
+      "## Risk\nLow.",
+      "## Recommendation\n\n- **Approve**: it is `small`.\nMore words.",
+    ].join("\n\n");
+    await e.submit(b.id, t.id, { diff: "diff --git a/x b/x\n+one\n", decision: card });
+    const onBoard = e.board().tasks.find((x) => (x as { id: number }).id === t.id);
+    expect(onBoard).toMatchObject({ recommendation: "Approve: it is small.", all_checks_passed: false });
+  });
+});

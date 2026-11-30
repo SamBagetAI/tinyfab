@@ -5,7 +5,7 @@
 import { useMemo } from "react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { type FactoryDescription, factoryModel } from "@/lib/factory";
-import { ago } from "@/lib/metrics";
+import { ago } from "@/lib/format";
 import { AntMark } from "./AntMark";
 
 export function FactoryPage({ factory, now }: { factory: FactoryDescription | null; now?: number }) {

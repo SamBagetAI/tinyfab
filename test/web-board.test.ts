@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ago, cleanTitle, doneCountOf, listModel, stateWords, taskTitle, trackFor, type Board, type BoardStation } from "../web/src/lib/board.js";
+import { cleanTitle, doneCountOf, listModel, stateWords, taskTitle, trackFor, type Board, type BoardStation } from "../web/src/lib/board.js";
+import { ago } from "../web/src/lib/format.js";
 
 // The home status list of the React UI (web/src/lib/board.ts), from /api/board.
 

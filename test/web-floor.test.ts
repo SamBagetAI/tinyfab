@@ -6,7 +6,7 @@ import { FloorError } from "../web/src/floor/FloorError";
 import { floorModel, MAX_CRATES, type FloorModel } from "../web/src/floor/model";
 
 // The factory floor of the React UI (web/src/floor), from /api/board, the done count and /api/metrics.
-// The cases of test/ui-floor.test.ts (the classic floor), ported to the new model and drawing.
+// The floor's cases (first written for the classic floor, now removed) on the React model and drawing.
 
 const DEV = [
   { id: "plan", role: "planner", gate: "human" },
