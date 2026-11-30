@@ -144,16 +144,6 @@ export function stateWords(task: Pick<BoardTask, "station" | "state" | "agent_na
   }
 }
 
-/** How long ago, short: "12s ago", "4m ago", "2h ago", "3d ago". A time in the future reads "0s ago". */
-export function ago(at: string, now: number = Date.now()): string {
-  const s = Math.max(0, Math.floor((now - Date.parse(at)) / 1000));
-  if (!Number.isFinite(s)) return "";
-  if (s < 60) return `${s}s ago`;
-  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
-  return `${Math.floor(s / 86400)}d ago`;
-}
-
 const GROUPS: { key: Marker; label: string }[] = [
   { key: "needs", label: "Needs you" },
   { key: "working", label: "Working" },

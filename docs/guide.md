@@ -314,7 +314,8 @@ Agents often cannot see their own token use, so tinyfab can measure it for Claud
 
 ## The UI
 
-`http://127.0.0.1:4317/`, read-only and live. The tabs are Board, Metrics and Factory.
+`http://127.0.0.1:4317/`, read-only and live. The tabs are Board, Metrics and Factory. On each live event a
+page fetches only what it shows (the board page its board, factory and metrics; the others their own).
 
 **Board** (home, `#/`): a slim band of the animated floor on top (described below), so you see
 the line working, then the line as columns, one per station in factory order, then **Shipped**.
@@ -371,14 +372,13 @@ shipped in the package (nothing loads from the internet), square corners, hairli
 yellow only for what needs you. It is light only (near-white surfaces, grey hairlines and black ink,
 whatever the system's color scheme)
 and stops moving under reduced motion. On a phone, tables become stacked rows, station cards stack,
-and every link and button is at least 44 px tall. The classic UI is still served at `/classic/`, but
-nothing links to it any more.
+and every link and button is at least 44 px tall.
 
 The tinyfab ant is the logo and the tab icon. An empty board shows the ant and a line on how to
 start, and the live dot becomes a small bobbing ant while a task is being worked or checked (it
 stays still when the system asks for reduced motion).
 
-The floor (`web/src/floor`, on the Floor tab) is one conveyor belt with a numbered column per agent station
+The floor (`web/src/floor`, the band above the board) is one conveyor belt with a numbered column per agent station
 ("01 PLAN"), then one **YOUR DESK**, then "SHIPPED". Every open task is a crate with its number,
 linked to the task, oldest first, at most 3 per column and then one "+N" crate. Every task that waits
 for you sits at your desk, whatever gate it came from (a brief or plan to approve, a blocked task, a
@@ -402,21 +402,10 @@ been down for 10 seconds, the belt snaps, the ant looks puzzled, and a RELOAD le
 page (it does nothing else). Under reduced motion it is a still frame, and nothing moves while the
 tab is hidden.
 
-The classic Factory page (`/classic/#/factory`) keeps its own floor until it moves over. It draws
-the stations as one conveyor belt. Each agent station has an ant dressed for
-its role (planner: clipboard, builder: hard hat and wrench, reviewer: magnifying glass, tester:
-flask; any other role: the plain hard-hat ant), with the name of the agent holding a claim there. An
-ant works while an agent holds a claim, shows "waiting for checks" while its task is checked, and
-naps otherwise; the belt only moves while something is worked or checked. Each human gate is a booth
-with a flag, raised when a task waits for you. Every task is a box at its station, linked to the task
-(blue band: being worked, red band: blocked, yellow: needs you), at most 6 per spot and then "+N
-more". Done tasks ride the truck at the end, counted from the store. It reads only recorded data
-(agents waiting for work are not recorded, so they nap) and redraws on every event.
-
-A working ant's tag shows its agent's record, and each station sign shows how many tasks passed
-there today, for example "builder-a", "7 shipped · 3 in a row" and "build · 4 today". The numbers
-come from `/api/metrics` (if that fails, the floor draws without them) and are counted by agent
-name, so an agent that reconnects keeps its record:
+The agents table on Metrics shows each agent's record ("7 shipped · 3 in a row") and each station
+label on the floor how many tasks passed there today ("02 BUILD · 4 today"). The numbers come from
+`/api/metrics` (if that fails, the floor draws without them) and are counted by agent name, so an
+agent that reconnects keeps its record:
 
 - **Shipped** (`shipped` on each agent): the agent's attempts that passed their station.
 - **In a row** (`first_try_streak`): the agent's judged attempts (passed or failed), newest first,
@@ -424,8 +413,8 @@ name, so an agent that reconnects keeps its record:
   second attempt, ends it. Released, expired and closed attempts are skipped: their work was never
   judged. Hidden when it is 0.
 - **Today** (`passed_today` on each station): attempts that passed at that station and ended today,
-  in the server's local time zone. Shown on agent stations only: a human-only gate records
-  approvals, not attempts, so its booth shows just its name.
+  in the server's local time zone. Shown on agent stations only: your desk records approvals, not
+  attempts.
 
 ## Develop
 

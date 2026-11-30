@@ -1,5 +1,6 @@
 // The Metrics page model (design mock v3), from /api/metrics: three big numbers, one first-try bar per
 // agent station, then the tables behind "More". Empty tables come out as null so they are not drawn.
+import { ago, usd } from "./format";
 
 export interface MetricsAgent {
   name: string;
@@ -47,15 +48,6 @@ export interface MetricsModel {
 export const RETIRED_AFTER_MS = 24 * 3_600_000;
 
 export const pct = (x: number | null | undefined) => (x == null ? "–" : `${Math.round(x * 100)}%`);
-export const usd = (x: number | null | undefined) => (x == null ? "–" : `$${x < 10 ? x.toFixed(2) : Math.round(x).toLocaleString("en-US")}`);
-
-export function ago(iso: string, now: number): string {
-  const min = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000));
-  if (min < 1) return "just now";
-  if (min < 60) return `${min}m ago`;
-  if (min < 48 * 60) return `${Math.round(min / 60)}h ago`;
-  return `${Math.round(min / 1440)}d ago`;
-}
 
 function table(head: string[], numFrom: number, rows: string[][]): Table | null {
   return rows.length ? { head, numFrom, rows } : null;

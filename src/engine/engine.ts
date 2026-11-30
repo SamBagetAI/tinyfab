@@ -956,12 +956,7 @@ export class Engine {
    */
   gateView(taskId: number) {
     const task = this.task(taskId);
-    const latest = this.db
-      .prepare(
-        `SELECT a.id, a.station, a.outputs_index_json, ag.name AS agent FROM attempts a LEFT JOIN agents ag ON ag.id = a.agent_id
-         WHERE a.id IN (SELECT MAX(id) FROM attempts WHERE task_id = ? AND status = 'passed' GROUP BY station) ORDER BY a.id`,
-      )
-      .all(taskId) as { id: number; station: string; outputs_index_json: string | null; agent: string | null }[];
+    const latest = this.latestPassed(taskId);
     const read = (file: string) => this.readRel(file, "");
     let card: {
       station: string;
@@ -1005,6 +1000,37 @@ export class Engine {
     };
   }
 
+  /** The latest passed attempt at each station this task went through, oldest first. */
+  private latestPassed(taskId: number) {
+    return this.db
+      .prepare(
+        `SELECT a.id, a.station, a.outputs_index_json, ag.name AS agent FROM attempts a LEFT JOIN agents ag ON ag.id = a.agent_id
+         WHERE a.id IN (SELECT MAX(id) FROM attempts WHERE task_id = ? AND status = 'passed' GROUP BY station) ORDER BY a.id`,
+      )
+      .all(taskId) as { id: number; station: string; outputs_index_json: string | null; agent: string | null }[];
+  }
+
+  /**
+   * What a board card needs from a gate: the first line of the Recommendation and whether every
+   * latest check passed. Reads only the decision file and one count query, unlike gateView, which
+   * also reads the work and the whole diff.
+   */
+  private gateSummary(taskId: number): { recommendation: string | null; all_checks_passed: boolean } {
+    const latest = this.latestPassed(taskId);
+    let recommendation: string | null = null;
+    for (const a of latest) {
+      const file = parseIndex(a.outputs_index_json)[DECISION_OUTPUT];
+      if (file) recommendation = firstPlainLine(parseCard(this.readRel(file, "")).Recommendation);
+    }
+    const ids = latest.map((a) => a.id);
+    const counts = ids.length
+      ? (this.db
+          .prepare(`SELECT COUNT(*) AS n, SUM(status = 'passed') AS passed FROM checks WHERE attempt_id IN (${ids.map(() => "?").join(",")})`)
+          .get(...ids) as { n: number; passed: number | null })
+      : { n: 0, passed: 0 };
+    return { recommendation, all_checks_passed: counts.n > 0 && counts.passed === counts.n };
+  }
+
   // ---------- read models for the UI (read-only) ----------
 
   /** Tasks for the board: active ones plus the most recent finished ones. */
@@ -1031,9 +1057,7 @@ export class Engine {
       )
       .all(doneLimit);
     const tasks = (rows as { id: number; state: string }[]).map((t) => {
-      if (t.state !== "awaiting_approval") return t;
-      const g = this.gateView(t.id);
-      return { ...t, recommendation: firstPlainLine(g.card?.sections.Recommendation), all_checks_passed: g.all_checks_passed };
+      return t.state === "awaiting_approval" ? { ...t, ...this.gateSummary(t.id) } : t;
     });
     return { stations: this.factory.stations.map((s) => ({ id: s.id, role: s.role ?? null, gate: s.gate, description: s.description ?? null })), tasks };
   }

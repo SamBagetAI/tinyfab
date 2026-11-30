@@ -1,6 +1,6 @@
 // The Factory page model (design mock v3), from /api/factory: how the line is built, one card per
 // station, your desk for human steps, then "Shipped". Holdout checks show as "hidden", never their files.
-import { ago } from "./metrics";
+import { ago } from "./format";
 
 export interface FactoryStation {
   id: string;

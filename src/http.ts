@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,16 +18,6 @@ export interface RunningServer {
 const HERE = dirname(fileURLToPath(import.meta.url));
 /** The React UI, built by `npm run build:ui` into dist/ui, next to this file once compiled. */
 const WEB_DIR = join(HERE, "ui");
-/** The classic UI (plain files in ui/), served under /classic/ until its tests and docs move to the React UI. */
-const UI_DIR = join(HERE, "..", "ui");
-const STATIC: Record<string, [file: string, type: string]> = {
-  "/classic/": ["index.html", "text/html; charset=utf-8"],
-  "/app.js": ["app.js", "text/javascript; charset=utf-8"],
-  "/app.css": ["app.css", "text/css; charset=utf-8"],
-  "/floor.js": ["floor.js", "text/javascript; charset=utf-8"],
-  "/ant.svg": ["ant.svg", "image/svg+xml"],
-  "/ant-mark.svg": ["ant-mark.svg", "image/svg+xml"],
-};
 
 export interface ServerOptions {
   /**
@@ -168,9 +158,6 @@ export async function startServer(engine: Engine, port: number, host = "127.0.0.
       const built = webFile(webDir, path);
       if (built) return sendBuilt(res, path, built);
       if (path === "/") return sendMissingUi(res);
-      if (path === "/classic") return res.writeHead(301, { location: "/classic/" }).end();
-      const asset = STATIC[path];
-      if (asset) return sendFile(res, asset[0], asset[1]);
       return send(res, 404, { error: "not found" });
     };
     route().catch((e: Error) => {
@@ -238,12 +225,6 @@ function sendText(res: ServerResponse, text: string) {
   res.writeHead(200, { "content-type": "text/plain; charset=utf-8" }).end(text);
 }
 
-function sendFile(res: ServerResponse, file: string, type: string) {
-  const p = join(UI_DIR, file);
-  if (!existsSync(p)) return send(res, 500, { error: `UI file ${file} missing` });
-  res.writeHead(200, { "content-type": type, "cache-control": "no-cache", "x-content-type-options": "nosniff" }).end(readFileSync(p));
-}
-
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -291,7 +272,6 @@ function sendMissingUi(res: ServerResponse) {
     .writeHead(503, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" })
     .end(
       `<!doctype html><meta charset="utf-8"><title>tinyfab</title><body style="font:15px/1.5 system-ui;margin:48px">` +
-        `<p>The tinyfab UI is not built. Run <code>npm run build</code> in the tinyfab folder, then reload this page.</p>` +
-        `<p>The classic UI is at <a href="/classic/">/classic/</a>.</p></body>`,
+        `<p>The tinyfab UI is not built. Run <code>npm run build</code> in the tinyfab folder, then reload this page.</p></body>`,
     );
 }

@@ -10,7 +10,6 @@
   "files": [
     "dist",
     "templates",
-    "ui",
     "README.md",
     "LICENSE"
   ],
