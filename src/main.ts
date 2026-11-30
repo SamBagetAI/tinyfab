@@ -1,4 +1,4 @@
-import { appendFileSync, cpSync, existsSync, readFileSync, readdirSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Engine } from "./engine/engine.js";
@@ -7,7 +7,7 @@ import { startServer, type RunningServer } from "./http.js";
 import { HUMAN_TOOLS, VERSION } from "./mcp/server.js";
 import { openDb, openDbReadOnly } from "./store/db.js";
 import { statusText } from "./status.js";
-import { DEFAULT_PORT, findServer, PORT_RANGE, serverInfoPath } from "./discovery.js";
+import { DEFAULT_PORT, findServer, PORT_RANGE, releaseLock, serverInfoPath, takeLock } from "./discovery.js";
 
 export { PORT_RANGE, serverInfoPath };
 
@@ -165,7 +165,23 @@ export async function startServe(root: string, opts: ServeOptions = {}): Promise
   // One server per folder: a second one would share the database and run the same checks twice.
   const already = await findServer(root);
   if (already) throw new AlreadyRunningError(`tinyfab already runs for ${resolve(root)} on port ${already.port} (http://127.0.0.1:${already.port}/); use it or stop it.`);
-  const db = openDb(join(root, ".tinyfab", "tinyfab.db"));
+  // The running server holds .tinyfab/serve.lock with its pid, so two serves started at the same
+  // moment cannot both pass the check above.
+  mkdirSync(join(root, ".tinyfab"), { recursive: true });
+  const lock = join(root, ".tinyfab", "serve.lock");
+  const holder = takeLock(lock);
+  if (holder !== null) {
+    throw new AlreadyRunningError(
+      `tinyfab already runs for ${resolve(root)}${holder ? ` (process ${holder})` : ""}, or is starting; use it or stop it. If no tinyfab runs there, delete ${lock}.`,
+    );
+  }
+  let db: ReturnType<typeof openDb>;
+  try {
+    db = openDb(join(root, ".tinyfab", "tinyfab.db"));
+  } catch (e) {
+    releaseLock(lock);
+    throw e;
+  }
   const engine = new Engine({ root, factory, db });
   engine.recordFactoryVersion(readFileSync(join(root, "factory.yaml"), "utf8"), "changed on disk");
   let running: RunningServer;
@@ -173,6 +189,7 @@ export async function startServe(root: string, opts: ServeOptions = {}): Promise
     running = await listenOnFreePort(engine, opts.port);
   } catch (e) {
     db.close();
+    releaseLock(lock);
     throw e;
   }
   const stopWatch = watchFactory(root, engine);
@@ -192,6 +209,7 @@ export async function startServe(root: string, opts: ServeOptions = {}): Promise
       await running.close();
       db.close();
       removeServerInfo(root, process.pid);
+      releaseLock(lock);
       resolveStopped();
     })());
 

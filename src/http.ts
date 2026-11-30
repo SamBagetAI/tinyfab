@@ -138,13 +138,6 @@ export async function startServer(engine: Engine, port: number, host = "127.0.0.
     req.on("close", () => streams.delete(res));
   };
 
-  const off = engine.onEvent((e) => {
-    const line = `data: ${JSON.stringify(e)}\n\n`;
-    for (const s of streams) s.write(line);
-  });
-  const ping = setInterval(() => {
-    for (const s of streams) s.write(`: ping\n\n`);
-  }, 20_000);
 
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://local");
@@ -174,6 +167,15 @@ export async function startServer(engine: Engine, port: number, host = "127.0.0.
     server.once("error", reject);
     server.listen(port, host, () => resolve());
   });
+  // Only once listening: a failed listen (a busy port) must leave no timer or subscription behind,
+  // or the process would never exit.
+  const off = engine.onEvent((e) => {
+    const line = `data: ${JSON.stringify(e)}\n\n`;
+    for (const s of streams) s.write(line);
+  });
+  const ping = setInterval(() => {
+    for (const s of streams) s.write(`: ping\n\n`);
+  }, 20_000);
   const actual = (server.address() as { port: number }).port;
   if (actual !== port) allowedHosts.push(`127.0.0.1:${actual}`, `localhost:${actual}`);
 
