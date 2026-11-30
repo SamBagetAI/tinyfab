@@ -112,6 +112,21 @@ A failed check sends the task back with the check's output as feedback, up to `r
 blocks it or sends it to another station. Tag what went wrong with `failure_tag` (`spec`, `harness`,
 `agent` or `other`) and the Metrics page shows where the factory needs work.
 
+### Slow checks
+
+`task_submit` and `check_report` wait about 20 seconds for the checks. When the checks end sooner,
+the reply holds the full result, as always. When a check takes longer (the dev template's `ci`
+check can take 20 minutes), the reply comes first with the task in `checking`,
+`checks_running: true`, the checks done so far and a `next` line. The checks keep running on the
+server and their results land on the task with their events, as usual: follow them with `task_get`
+or on the task page, and do not submit again. The submit itself is recorded before any check
+starts, so a dropped call never loses the work. If a check run ends with an unexpected error,
+tinyfab records a `checks_error` event and fails the attempt with that message, so a task never
+stays in `checking` silently. When `tinyfab serve` starts, tasks left in `checking` by a stop
+(and not waiting for a judge) get their remaining checks run again, from after the last recorded
+one, with a `checks_resumed` event. Measured cost is read from the transcript as a stream, so a
+large transcript never pauses the server for other agents.
+
 ## Gates and decision cards
 
 A human gate waits for `task_approve` or `task_reject`, which your agent relays when you say so.

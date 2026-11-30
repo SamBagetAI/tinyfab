@@ -118,12 +118,15 @@ async function serve(root: string, port: number): Promise<number> {
   engine.recordFactoryVersion(readFileSync(join(root, "factory.yaml"), "utf8"), "changed on disk");
   const running = await startServer(engine, port);
   const stopWatch = watchFactory(root, engine);
+  // Tasks left in "checking" when the server last stopped: run their remaining checks.
+  const resumed = engine.resumeChecks();
   const url = `http://127.0.0.1:${running.port}`;
   console.log(`tinyfab ${VERSION}: factory "${factory.name}" (${factory.stations.length} stations)`);
   console.log(`  MCP     ${url}/mcp`);
   console.log(`  UI      ${url}/`);
   console.log(`\nKeep ${HUMAN_TOOLS.join(", ")} on "ask every time" in your agent, so each approval is a human click.`);
   console.log(`Run "tinyfab mcp-config" to see how. Ctrl+C to stop.`);
+  if (resumed.tasks.length) console.log(`Resuming checks of task(s) ${resumed.tasks.join(", ")} left in "checking".`);
   await new Promise<void>((r) => {
     process.once("SIGINT", r);
     process.once("SIGTERM", r);
