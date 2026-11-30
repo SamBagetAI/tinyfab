@@ -87,7 +87,7 @@ async function recordTour(browser) {
 
   await page.goto(`http://127.0.0.1:${PORT}/`, { waitUntil: "networkidle" });
   await hold(2.5);
-  await open(page.locator("a.row", { hasText: "why every gate" }).first());
+  await open(page.locator("a.card", { hasText: "why every gate" }).first());
   await hold(3.5);
   await open(page.getByText("Plan, brief and history", { exact: false }));
   await page.mouse.wheel(0, 420);
