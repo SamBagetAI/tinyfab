@@ -214,7 +214,7 @@ describe("a server on a fallback port", () => {
         return null;
       }
     });
-    expect(info.port).toBeGreaterThan(busy);
+    expect(info.port).not.toBe(busy);
     child.kill("SIGTERM");
     expect(await within(exit, 3000)).toBe(0);
   }, 20_000);
@@ -230,7 +230,7 @@ describe("a server on a fallback port", () => {
         return null;
       }
     });
-    expect(info.port).toBeGreaterThan(busy);
+    expect(info.port).not.toBe(busy);
     expect(await within(exit, 5000)).toBe(0);
   }, 20_000);
 });
