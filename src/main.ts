@@ -7,9 +7,11 @@ import { startServer, type RunningServer } from "./http.js";
 import { HUMAN_TOOLS, VERSION } from "./mcp/server.js";
 import { openDb, openDbReadOnly } from "./store/db.js";
 import { statusText } from "./status.js";
+import { DEFAULT_PORT, findServer, PORT_RANGE, serverInfoPath } from "./discovery.js";
+
+export { PORT_RANGE, serverInfoPath };
 
 const TEMPLATES = join(dirname(fileURLToPath(import.meta.url)), "..", "templates");
-const DEFAULT_PORT = 4317;
 
 const HELP = `tinyfab ${VERSION}: run your own factory, with your agents over MCP.
 
@@ -40,11 +42,19 @@ export async function main(argv: string[]): Promise<number> {
       case "status":
         console.log(status(root));
         return 0;
-      case "serve":
-        return await serve(root, {
-          port: opts.port === undefined ? undefined : Number(opts.port),
-          idleMinutes: opts.idle === undefined ? undefined : Number(opts.idle),
-        });
+      case "serve": {
+        const port = opts.port === undefined ? undefined : Number(opts.port);
+        if (port !== undefined && !(Number.isInteger(port) && port >= 0 && port <= 65535)) {
+          console.error(`--port needs a port number, got "${opts.port}".`);
+          return 1;
+        }
+        const idle = opts.idle === undefined ? undefined : Number(opts.idle);
+        if (idle !== undefined && !(Number.isFinite(idle) && idle > 0)) {
+          console.error(`--idle needs a number of minutes above 0, got "${opts.idle}".`);
+          return 1;
+        }
+        return await serve(root, { port, idleMinutes: idle });
+      }
       case "connect": {
         const { runConnect } = await import("./connect.js");
         return await runConnect(root);
@@ -67,7 +77,7 @@ export async function main(argv: string[]): Promise<number> {
         return 1;
     }
   } catch (e) {
-    if (e instanceof FactoryError) {
+    if (e instanceof FactoryError || e instanceof AlreadyRunningError) {
       console.error(e.message);
       return 1;
     }
@@ -119,8 +129,6 @@ export function status(root: string): string {
   }
 }
 
-/** Ports `serve` tries in order when no --port is given. */
-export const PORT_RANGE: readonly number[] = Array.from({ length: 20 }, (_, i) => DEFAULT_PORT + i);
 
 /** What a running `serve` writes to .tinyfab/server.json, so `tinyfab connect` can find it. */
 export interface ServerInfo {
@@ -131,9 +139,8 @@ export interface ServerInfo {
   started_at: string;
 }
 
-export function serverInfoPath(root: string): string {
-  return join(root, ".tinyfab", "server.json");
-}
+/** `serve` refused because a server already runs for the folder. */
+export class AlreadyRunningError extends Error {}
 
 export interface ServeOptions {
   /** Use exactly this port (0: any free port). Without it, the first free port of PORT_RANGE. */
@@ -155,6 +162,9 @@ export interface Serving {
 /** Starts the server for a project folder and writes .tinyfab/server.json. */
 export async function startServe(root: string, opts: ServeOptions = {}): Promise<Serving> {
   const factory = loadFactory(root);
+  // One server per folder: a second one would share the database and run the same checks twice.
+  const already = await findServer(root);
+  if (already) throw new AlreadyRunningError(`tinyfab already runs for ${resolve(root)} on port ${already.port} (http://127.0.0.1:${already.port}/); use it or stop it.`);
   const db = openDb(join(root, ".tinyfab", "tinyfab.db"));
   const engine = new Engine({ root, factory, db });
   engine.recordFactoryVersion(readFileSync(join(root, "factory.yaml"), "utf8"), "changed on disk");
