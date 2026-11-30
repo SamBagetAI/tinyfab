@@ -94,6 +94,15 @@ a { color: inherit; }
   background: var(--paper-2); border: 1px solid var(--rule); text-decoration: none; color: var(--ink);
 }
 .card:hover { border-color: var(--edge); background: var(--hover); }
+/* A card an agent is on right now: a thin strip runs along the bottom edge and the marker breathes. */
+.card.working { position: relative; overflow: hidden; }
+.card.working::after {
+  content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: 35%;
+  background: var(--ink); animation: card-work 1.8s ease-in-out infinite;
+}
+@keyframes card-work { 0% { transform: translateX(-100%); } 100% { transform: translateX(290%); } }
+.marker.working { animation: marker-breathe 1.2s ease-in-out infinite alternate; }
+@keyframes marker-breathe { 0% { opacity: 1; } 100% { opacity: 0.25; } }
 .card:active { background: var(--faint); }
 .card.needs { border-color: var(--edge); }
 .card.shipped { color: var(--ink-2); }
