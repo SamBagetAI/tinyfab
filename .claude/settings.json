@@ -5,7 +5,12 @@
       "mcp__tinyfab__task_reject",
       "mcp__tinyfab__task_unblock",
       "mcp__tinyfab__task_create_at",
-      "mcp__tinyfab__factory_update"
+      "mcp__tinyfab__factory_update",
+      "mcp__tinyfab-speed__task_approve",
+      "mcp__tinyfab-speed__task_reject",
+      "mcp__tinyfab-speed__task_unblock",
+      "mcp__tinyfab-speed__task_create_at",
+      "mcp__tinyfab-speed__factory_update"
     ]
   }
 }
