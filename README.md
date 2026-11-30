@@ -17,7 +17,7 @@
 ![tinyfab in use: the board, a task waiting for you with its decision card, the metrics and the factory](docs/tour.gif)
 
 You write down how a piece of work gets done: the steps, who does each one, what proves it is good.
-Your agents (Claude Code, Codex, any MCP client) connect, take tasks and hand back their work.
+Your agents (Claude Code, Codex, Gemini CLI, any MCP client) connect, take tasks and hand back their work.
 tinyfab runs the checks, sends failures back with feedback, and stops at your gates.
 
 - **Any kind of work.** Posts and emails, code, research: you define the stations in one file.
@@ -34,7 +34,7 @@ tinyfab runs the checks, sends failures back with feedback, and stops at your ga
 npm install -g github:SamBagetAI/tinyfab
 tinyfab init --template content   # or: dev (issue to tested branch), blank
 tinyfab serve                     # MCP at /mcp, UI at http://127.0.0.1:4317
-tinyfab mcp-config                # how to connect Claude Code (or: mcp-config codex)
+tinyfab mcp-config                # how to connect Claude Code (or: mcp-config codex, mcp-config gemini)
 ```
 
 Needs Node 22.13 or later. Everything stays in the project folder, in `.tinyfab/`.
