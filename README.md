@@ -30,6 +30,10 @@ tinyfab runs the checks, sends failures back with feedback, and stops at your ga
 
 ## Try it
 
+In Claude Code, no terminal (from 0.5.0, the first tagged release; until then, by hand below):
+`/plugin marketplace add SamBagetAI/tinyfab`, then `/plugin install tinyfab@tinyfab`, then
+describe your work ([how it goes](docs/guide.md#design-your-factory-from-claude)). Or by hand:
+
 ```bash
 npm install -g github:SamBagetAI/tinyfab
 tinyfab init --template content   # or: dev (issue to tested branch), blank
