@@ -239,6 +239,17 @@ const ORDER: Record<Marker, number> = { needs: 0, working: 1, waiting: 2 };
  * In a column, cards that need you come first, then working, then waiting, each in the board's order.
  * Cancelled tasks and tasks at a station the factory no longer has are left out.
  */
+/**
+ * The column a phone opens the board on: the first one with a card that needs you, else the first
+ * station with work in it, else the first column. A phone shows one column per screen.
+ */
+export function startColumn(columns: Column[]): number {
+  const needs = columns.findIndex((c) => c.cards.some((card) => card.marker === "needs"));
+  if (needs >= 0) return needs;
+  const busy = columns.findIndex((c) => c.id !== SHIPPED && c.count > 0);
+  return busy >= 0 ? busy : 0;
+}
+
 export function columnsModel(board: Board, doneCount?: number, recentShipped = 5): Column[] {
   const stations = board.stations ?? [];
   const tasks = (board.tasks ?? []) as (BoardTask & { recommendation?: string | null })[];

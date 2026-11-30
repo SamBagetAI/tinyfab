@@ -1,9 +1,10 @@
 // Home: the column board of the line. One column per station in factory order, a card per task, then
 // Shipped. A station only you work is titled "Your desk" and tinted; a card that needs you carries the
 // yellow NEEDS YOU tag, so yellow still means only "needs you". The animated floor is on #/floor.
-// On a phone the columns scroll sideways, one per screen. Read-only.
-import { useEffect, useMemo, useState } from "react";
-import { ago, type Board, type Card, type Column, columnsModel, doneCountOf, SHIPPED } from "@/lib/board";
+// On a phone the columns scroll sideways, one per screen, and the board opens on the column that
+// needs you (else the first with work). Read-only.
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ago, type Board, type Card, type Column, columnsModel, doneCountOf, SHIPPED, startColumn } from "@/lib/board";
 import { taskHref } from "./TaskPage";
 
 export interface Factory {
@@ -14,6 +15,18 @@ export interface Factory {
 export function Home({ board, factory, error }: { board: Board | null; factory: Factory | null; error: string | null }) {
   const columns = useMemo(() => (board ? columnsModel(board, doneCountOf(factory)) : null), [board, factory]);
   const now = useNow(10_000);
+  const boardRef = useRef<HTMLElement>(null);
+  const placed = useRef(false);
+
+  // On a phone, open once on the column that matters; later live updates never move the view.
+  useEffect(() => {
+    const el = boardRef.current;
+    if (!el || !columns || placed.current) return;
+    placed.current = true;
+    if (el.scrollWidth <= el.clientWidth) return;
+    const col = el.children[startColumn(columns)] as HTMLElement | undefined;
+    if (col) el.scrollLeft = col.offsetLeft - el.offsetLeft - parseFloat(getComputedStyle(el).paddingLeft);
+  }, [columns]);
 
   if (error && !board) {
     return (
@@ -33,7 +46,7 @@ export function Home({ board, factory, error }: { board: Board | null; factory: 
         </p>
       ) : null}
       {empty ? <p className="empty board-empty">Nothing on the line yet. Ask your agent to create a task.</p> : null}
-      <section className="board" aria-label="The line, one column per station">
+      <section ref={boardRef} className="board" aria-label="The line, one column per station">
         {columns.map((c) => (
           <BoardColumn key={c.id} column={c} now={now} />
         ))}

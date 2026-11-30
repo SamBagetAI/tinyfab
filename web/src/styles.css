@@ -129,7 +129,7 @@ a { color: inherit; }
   .nav a:active { background: var(--faint); }
   .live { gap: 4px; font-size: 10px; letter-spacing: 0.04em; }
   .floor-wrap { padding: 16px 16px 4px; }
-  .board { grid-auto-columns: calc(100vw - 32px); gap: 16px; padding: 16px; scroll-snap-type: x mandatory; scroll-padding: 0 16px; }
+  .board { grid-auto-columns: calc(100vw - 56px); gap: 12px; padding: 16px; scroll-snap-type: x mandatory; scroll-padding: 0 16px; }
   .col { scroll-snap-align: start; }
   .board-empty { padding: 16px 20px 0; }
   .card { padding: 12px; min-height: 44px; }
