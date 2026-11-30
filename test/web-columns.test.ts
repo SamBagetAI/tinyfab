@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { columnsModel, DESK_TITLE, SHIPPED, type Board, type BoardStation } from "../web/src/lib/board.js";
+import { columnsModel, DESK_TITLE, SHIPPED, startColumn, type Board, type BoardStation } from "../web/src/lib/board.js";
 import { hrefOf, parseRoute } from "../web/src/lib/route.js";
 
 // The column board on Home (web/src/lib/board.ts columnsModel), from /api/board.
@@ -76,5 +76,22 @@ describe("web routes", () => {
     expect(parseRoute("#/floor")).toEqual({ page: "floor" });
     expect(parseRoute(hrefOf.floor)).toEqual({ page: "floor" });
     expect(parseRoute("#/task/12")).toEqual({ page: "task", id: 12 });
+  });
+});
+
+describe("web column board on a phone", () => {
+  const base = { stations: DEV };
+  it("opens on the column with a card that needs you", () => {
+    const cols = columnsModel({ ...base, tasks: [
+      { id: 2, brief: "Building", station: "build", state: "working" },
+      { id: 1, brief: "Ready to merge", station: "merge-ready", state: "awaiting_approval" },
+    ] });
+    expect(cols[startColumn(cols)].id).toBe("merge-ready");
+  });
+  it("else opens on the first station with work, else the first column", () => {
+    const busy = columnsModel({ ...base, tasks: [{ id: 2, brief: "Testing", station: "test", state: "working" }] }, 9);
+    expect(busy[startColumn(busy)].id).toBe("test");
+    const idle = columnsModel({ ...base, tasks: [] }, 9);
+    expect(startColumn(idle)).toBe(0);
   });
 });

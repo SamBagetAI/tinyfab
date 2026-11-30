@@ -320,7 +320,9 @@ YOU tag and the first line of the agent's Recommendation, in whatever column it 
 only that. A working card shows the agent's latest progress note and its age. In a column, cards
 that need you come first, then working (an agent holds it, or its checks run), then waiting
 (queued). Shipped holds the done count and the last 5 done tasks. On a phone the columns scroll
-sideways, one column per screen, snapping into place; the page itself never scrolls sideways.
+sideways, one column per screen with the edge of the next one showing, snapping into place; the
+board opens on the column with a card that needs you (else the first station with work), and the
+page itself never scrolls sideways.
 Nothing on the board can be dragged or changed.
 
 **Floor** (`#/floor`): the animated factory floor, described below. It shows the same facts as the
