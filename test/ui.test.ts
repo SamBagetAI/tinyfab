@@ -96,6 +96,18 @@ describe("read-only UI server", () => {
       request({ host: "127.0.0.1", port: running!.port, path: "/api/board", headers: { host: "evil.example:80" } }, (res) => resolve(res.statusCode!)).end();
     });
     expect(status).toBe(403);
+
+    // An SSH tunnel works only with the same port on both ends (docs/home-server.md):
+    // Host localhost:<server port> is served, localhost:<another port> is refused.
+    const withHost = (host: string) =>
+      new Promise<number>((resolve) => {
+        request({ host: "127.0.0.1", port: running!.port, path: "/api/board", headers: { host } }, (res) => {
+          res.resume();
+          resolve(res.statusCode!);
+        }).end();
+      });
+    expect(await withHost(`localhost:${running.port}`)).toBe(200);
+    expect(await withHost(`localhost:${running.port === 8080 ? 8081 : 8080}`)).toBe(403);
   });
 
   it("ships the tinyfab ant mark as the tab icon, still", () => {
