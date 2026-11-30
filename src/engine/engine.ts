@@ -91,6 +91,15 @@ export interface EngineOptions {
  * The factory engine: tasks move between stations; every change is an event.
  * It never runs agents and never acts outside the project folder.
  */
+/** A station's caps as plain rules, for factory_describe and the Factory page. Empty when none are set. */
+export function capLines(limits: Station["limits"]): string[] {
+  const lines: string[] = [];
+  if (limits.max_output_chars !== undefined) lines.push(`at most ${limits.max_output_chars} output chars`);
+  if (limits.max_new_tasks !== undefined) lines.push(`at most ${limits.max_new_tasks} new tasks per attempt`);
+  if (limits.max_evidence !== undefined) lines.push(`at most ${limits.max_evidence} evidence items`);
+  return lines;
+}
+
 export class Engine {
   readonly root: string;
   readonly dataDir: string;
@@ -205,6 +214,7 @@ export class Engine {
         checks: s.checks.map((c) => ({ name: c.name, type: c.type, ...(c.type === "judge" ? { role: c.role, pass: c.pass } : {}) })),
         on_fail: s.on_fail,
         limits: s.limits,
+        caps: capLines(s.limits),
         counts: Object.fromEntries(counts.filter((c) => c.station === s.id).map((c) => [c.state, c.n])),
       })),
     };
@@ -216,7 +226,7 @@ export class Engine {
    * Adds a task at the first station. Agents cannot place a task further down the line, so every new task
    * meets the factory's first gate; a human places one elsewhere with `createTaskAt`.
    */
-  createTask(actor: string, brief: string, stationId?: string, priority = 0, foundIn?: number, title?: string): TaskRow {
+  createTask(actor: string, brief: string, stationId?: string, priority = 0, foundIn?: number, title?: string, agentId?: string): TaskRow {
     this.sweep();
     if (!brief.trim()) throw new EngineError("brief must not be empty");
     const t = normalizeTitle(title);
@@ -228,7 +238,35 @@ export class Engine {
       );
     }
     if (foundIn !== undefined) this.task(foundIn);
-    return this.insertTask(actor, brief, t, first, priority, foundIn, {});
+    if (agentId !== undefined) this.checkNewTaskCap(agentId);
+    return this.insertTask(actor, brief, t, first, priority, foundIn, agentId !== undefined ? { agent_id: agentId } : {});
+  }
+
+  /**
+   * Refuses a new task when the agent holds an attempt at a station with `max_new_tasks` and has already
+   * filed that many tasks since the attempt started. An agent that holds no attempt is not capped.
+   */
+  private checkNewTaskCap(agentId: string) {
+    const held = this.db
+      .prepare("SELECT task_id, station, started_at FROM attempts WHERE agent_id = ? AND status = 'working'")
+      .all(agentId) as { task_id: number; station: string; started_at: string }[];
+    for (const a of held) {
+      const limit = this.factory.stations.find((s) => s.id === a.station)?.limits.max_new_tasks;
+      if (limit === undefined) continue;
+      const { n } = this.db
+        .prepare("SELECT COUNT(*) AS n FROM events WHERE type = 'task_created' AND at >= ? AND json_extract(payload_json, '$.agent_id') = ?")
+        .get(a.started_at, agentId) as { n: number };
+      if (n >= limit) {
+        this.refuseOverCap(a.task_id, this.actorOf(agentId), a.station, "max_new_tasks", limit, n,
+          `This station allows at most ${limit} new ${limit === 1 ? "task" : "tasks"} per attempt; you have filed ${n}. Put the rest in your outputs for the person to read.`);
+      }
+    }
+  }
+
+  /** Records a refused call as a `cap_refused` event on the task the agent holds, then refuses it. */
+  private refuseOverCap(taskId: number, actor: string, station: string, cap: string, limit: number, count: number, message: string): never {
+    this.event(taskId, "cap_refused", actor, { station, cap, limit, count });
+    throw new EngineError(message);
   }
 
   /** Human action (relayed by an agent): adds a task at any station, past the first gate if the human says so. */
@@ -435,7 +473,15 @@ export class Engine {
     if (extra.length) throw new EngineError(`Unexpected output(s): ${extra.join(", ")}. Expected: ${[...expected].join(", ") || "(none)"}`);
     const totalChars = Object.values(outputs).reduce((n, v) => n + v.length, 0);
     const max = station.limits.max_output_chars;
-    if (max && totalChars > max) throw new EngineError(`Outputs are ${totalChars} chars, over this station's limit of ${max}. Split the work into smaller tasks.`);
+    if (max && totalChars > max) {
+      this.refuseOverCap(taskId, actor, station.id, "max_output_chars", max, totalChars,
+        `Outputs are ${totalChars} chars, over this station's limit of ${max}. Split the work into smaller tasks.`);
+    }
+    const maxEvidence = station.limits.max_evidence;
+    if (maxEvidence !== undefined && evidence.length > maxEvidence) {
+      this.refuseOverCap(taskId, actor, station.id, "max_evidence", maxEvidence, evidence.length,
+        `This submit has ${evidence.length} evidence items, over this station's limit of ${maxEvidence}. Keep the ones that prove the work.`);
+    }
     if (station.decision_card) {
       const missingSections = DECISION_SECTIONS.filter((name) => !(name in parseCard(outputs[DECISION_OUTPUT] ?? "")));
       if (missingSections.length) throw new EngineError(`The decision card is missing: ${missingSections.join(", ")}.\n\n${DECISION_FORMAT}`);

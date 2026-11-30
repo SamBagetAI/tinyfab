@@ -10,7 +10,9 @@ export interface FactoryStation {
   outputs: { name: string; kind: string; required?: boolean }[];
   checks: { name: string; type: string; role?: string; pass?: string }[];
   on_fail: { retry: number; then: string };
-  limits?: { max_attempts?: number };
+  limits?: { max_attempts?: number; max_output_chars?: number; max_new_tasks?: number; max_evidence?: number };
+  /** The caps as plain rules from factory_describe, for example "at most 3 new tasks per attempt". */
+  caps?: string[];
 }
 
 export interface FactoryDescription {
@@ -56,6 +58,17 @@ export function failLine(s: FactoryStation): string {
   return tries > 1 ? `fails ${tries} times: ${where}` : `fails: ${where}`;
 }
 
+/** The caps rule, for example "caps: 80000 chars, 3 new tasks, 5 evidence"; null when the station sets none. */
+export function capsLine(s: FactoryStation): string | null {
+  const l = s.limits ?? {};
+  const parts = [
+    l.max_output_chars !== undefined && `${l.max_output_chars} chars`,
+    l.max_new_tasks !== undefined && `${l.max_new_tasks} new ${l.max_new_tasks === 1 ? "task" : "tasks"}`,
+    l.max_evidence !== undefined && `${l.max_evidence} evidence`,
+  ].filter(Boolean);
+  return parts.length ? `caps: ${parts.join(", ")}` : null;
+}
+
 /** How a station is named in the rules: a station only you work is "your desk". */
 const nameOf = (s: FactoryStation | undefined) => (!s ? "shipped" : s.role ? s.id : "your desk");
 
@@ -75,10 +88,13 @@ export function factoryModel(f: FactoryDescription, now = Date.now()): FactoryMo
       ...s.outputs.map((o) => ({ name: o.name, kind: byTinyfab(o) ? "by tinyfab" : "output" })),
       ...s.checks.filter((c) => !s.outputs.some((o) => byTinyfab(o) && o.name === c.name)).map((c) => ({ name: c.name, kind: kindOf(c) })),
     ];
-    const rules =
-      s.gate === "human"
+    const caps = capsLine(s);
+    const rules = [
+      ...(s.gate === "human"
         ? [`passes: your approval, then ${next}`, ...(s.checks.length ? [failLine(s)] : []), `you reject: back to ${s.id}`]
-        : [`passes: ${next}`, ...(s.checks.length ? [failLine(s)] : [])];
+        : [`passes: ${next}`, ...(s.checks.length ? [failLine(s)] : [])]),
+      ...(caps ? [caps] : []),
+    ];
     return { num, title: s.id, role: s.role, who: s.role, desk: false, items, rules };
   });
   cards.push({ num: two(cards.length + 1), title: "Shipped", role: null, who: "done", desk: false, items: [{ name: "ready for a person", kind: "tinyfab stops" }], rules: ["a person merges or publishes it"] });

@@ -202,7 +202,7 @@ export function createSessionServer(engine: Engine, opts: SessionOptions = {}): 
           .describe("A short title in plain words: about 8 words, no jargon, no task numbers. Shown in lists; the brief stays behind it."),
       },
     },
-    ({ brief, station, priority, found_in, title }) => run(() => engine.createTask(actor(), brief, station, priority, found_in, title)),
+    ({ brief, station, priority, found_in, title }) => run(() => engine.createTask(actor(), brief, station, priority, found_in, title, agentId ?? undefined)),
   );
 
   server.registerTool(

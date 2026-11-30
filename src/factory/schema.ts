@@ -66,6 +66,9 @@ const stationSchema = z.object({
       lease_minutes: z.number().positive().optional(),
       max_output_chars: z.number().int().positive().optional(),
       budget_usd: z.number().positive().optional(),
+      // Caps on what one attempt may produce: 0 means none at all.
+      max_new_tasks: z.number().int().min(0).optional(),
+      max_evidence: z.number().int().min(0).optional(),
     })
     .default({}),
 });

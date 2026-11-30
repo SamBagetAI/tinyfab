@@ -19,7 +19,7 @@ describe("web factory model", () => {
   it("draws the dev factory: a card per station, your desk, then Shipped", () => {
     expect(lines(described("dev"))).toEqual([
       ["01 plan", "planner", false, ["plan: output"], ["passes: your approval, then build", "you reject: back to plan"]],
-      ["02 build", "builder", false, ["branch: output", "summary: output", "diff: by tinyfab", "typecheck: command", "tests: command", "review: reviewer · score >= 4"], ["passes: test", "fails 4 times: back to plan"]],
+      ["02 build", "builder", false, ["branch: output", "summary: output", "diff: by tinyfab", "typecheck: command", "tests: command", "review: reviewer · score >= 4"], ["passes: test", "fails 4 times: back to plan", "caps: 80000 chars"]],
       ["03 test", "tester", false, ["verdict: output", "report: output", "verdict: command"], ["passes: your desk", "fails: back to build"]],
       ["04 Your desk", "you", true, ["merge-ready: your approval"], ["you approve: shipped", "you reject: back to test"]],
       ["05 Shipped", "done", false, ["ready for a person: tinyfab stops"], ["a person merges or publishes it"]],
