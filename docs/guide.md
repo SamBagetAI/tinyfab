@@ -526,7 +526,8 @@ under it, and has a yellow tint. Each task is a card in its station's column: it
 ("approve the plan", "building · builder-n", "queued for test") and how long it has been at this
 station ("4m"). A card that needs you (waiting for your approval, or blocked) has the yellow NEEDS
 YOU tag and the first line of the agent's Recommendation, in whatever column it sits; yellow means
-only that. A working card shows the agent's latest progress note and its age. In a column, cards
+only that. A working card shows the agent's latest progress note and its age, and moves: a thin strip
+runs along its bottom edge and its mark breathes (both stop when the system asks for reduced motion). In a column, cards
 that need you come first, then working (an agent holds it, or its checks run), then waiting
 (queued). Shipped holds the done count and the last 5 done tasks. On a phone the columns scroll
 sideways, one column per screen with the edge of the next one showing, snapping into place; the
