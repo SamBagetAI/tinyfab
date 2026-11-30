@@ -1,0 +1,41 @@
+# tinyfab factory: bug-triage (from a bug report to a fix plan)
+# The line stops at "ready for you to decide". tinyfab never edits code, and never files
+# or labels anything in an outside tracker: the labels are text for you.
+version: 1
+name: bug-triage
+description: Reproduces a bug report, proposes labels and a fix plan, ready for you to decide.
+
+roles:
+  triager:
+    description: Reproduces bugs and proposes a fix plan; never edits code
+  reviewer:
+    description: Grades fix plans against a rubric; never grades its own work
+
+stations:
+  - id: report
+    description: You paste the bug report, with how to reach the code. Approve to start.
+    gate: human
+
+  - id: reproduce
+    role: triager
+    instructions: stations/reproduce.md
+    outputs:
+      - { name: steps, kind: text }
+    checks:
+      - { type: command, name: sections, run: 'node checks/sections.mjs --output steps --need "Steps,Expected,Actual,Reproduced"' }
+
+  - id: plan
+    role: triager
+    instructions: stations/plan.md
+    outputs:
+      - { name: labels, kind: text }
+      - { name: plan, kind: text }
+    checks:
+      - { type: judge, name: plan, role: reviewer, rubric: rubrics/plan.md }
+    on_fail: { retry: 2, then: block }
+    decision_card: true
+
+  - id: decide
+    description: You read the plan. Approve = ready to schedule the fix. Reject = back with your note.
+    gate: human
+    next: done

@@ -7,6 +7,7 @@ import { startServer, type RunningServer } from "./http.js";
 import { HUMAN_TOOLS, VERSION } from "./mcp/server.js";
 import { openDb, openDbReadOnly } from "./store/db.js";
 import { statusText } from "./status.js";
+import { listTemplates, templatesText } from "./templates.js";
 import { DEFAULT_PORT, findServer, PORT_RANGE, releaseLock, serverInfoPath, takeLock } from "./discovery.js";
 
 export { PORT_RANGE, serverInfoPath };
@@ -16,7 +17,8 @@ const TEMPLATES = join(dirname(fileURLToPath(import.meta.url)), "..", "templates
 const HELP = `tinyfab ${VERSION}: run your own factory, with your agents over MCP.
 
 Usage:
-  tinyfab init [--template content|dev|blank]   write factory.yaml and starter files here
+  tinyfab init [--template <name>]          write factory.yaml and starter files here (default: content)
+  tinyfab templates [--json]                list the templates: what each makes and its steps
   tinyfab serve [--port <n>] [--idle <min>]  start the MCP server and the board (port ${DEFAULT_PORT}, or the next free one)
   tinyfab connect                           MCP on stdio for one agent session: starts or reuses the server here
   tinyfab validate                          check factory.yaml
@@ -35,6 +37,11 @@ export async function main(argv: string[]): Promise<number> {
     switch (cmd) {
       case "init":
         return init(root, String(opts.template ?? "content"));
+      case "templates": {
+        const list = listTemplates(TEMPLATES);
+        console.log(opts.json ? JSON.stringify(list, null, 2) : templatesText(list));
+        return 0;
+      }
       case "validate":
         loadFactory(root);
         console.log("factory.yaml is valid.");
@@ -88,7 +95,7 @@ export async function main(argv: string[]): Promise<number> {
 function init(root: string, template: string): number {
   const src = join(TEMPLATES, template);
   if (!existsSync(src)) {
-    console.error(`Unknown template "${template}". Available: ${readdirSync(TEMPLATES).join(", ")}`);
+    console.error(`Unknown template "${template}". Run "tinyfab templates" to see them all (${readdirSync(TEMPLATES).join(", ")}).`);
     return 1;
   }
   const written: string[] = [];
