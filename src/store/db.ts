@@ -85,6 +85,8 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE INDEX IF NOT EXISTS events_task ON events(task_id, id);
 CREATE INDEX IF NOT EXISTS tasks_queue ON tasks(state, station, priority);
+CREATE INDEX IF NOT EXISTS attempts_task ON attempts(task_id, station);
+CREATE INDEX IF NOT EXISTS checks_attempt ON checks(attempt_id);
 CREATE TABLE IF NOT EXISTS factory_versions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   at TEXT NOT NULL,

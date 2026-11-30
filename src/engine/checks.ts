@@ -15,10 +15,12 @@ export function runCommand(
   opts: { cwd: string; env: Record<string, string>; timeoutS: number },
 ): Promise<CommandResult> {
   return new Promise((resolve) => {
+    // Its own process group, so a timeout stops the whole tree (npm, vitest, gh), not only the shell.
     const child = spawn("sh", ["-c", run], {
       cwd: opts.cwd,
       env: { ...process.env, ...opts.env },
       stdio: ["ignore", "pipe", "pipe"],
+      detached: true,
     });
     let out = "";
     const append = (b: Buffer) => {
@@ -30,7 +32,11 @@ export function runCommand(
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill("SIGKILL");
+      try {
+        if (child.pid) process.kill(-child.pid, "SIGKILL");
+      } catch {
+        child.kill("SIGKILL"); // the group is already gone; make sure the shell is too
+      }
     }, opts.timeoutS * 1000);
     child.on("error", (e) => {
       clearTimeout(timer);

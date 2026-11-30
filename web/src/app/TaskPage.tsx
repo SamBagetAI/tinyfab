@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { getJson } from "@/lib/api";
+import { hrefOf } from "@/lib/route";
 import { cleanTitle, taskTitle } from "@/lib/board";
 import {
   attemptCost,
@@ -18,7 +19,6 @@ import {
   type ViewCheck,
 } from "@/lib/task";
 
-export const taskHref = (id: number) => `#/task/${id}`;
 
 /** Fetches /api/tasks/:id and refetches on every live event (`tick`). */
 export function TaskPage({ id, tick }: { id: number; tick: number }) {
@@ -220,13 +220,13 @@ function History({ view }: { view: TaskView }) {
         {links ? (
           <Part title="Follow-ups" summary={countLabel(links, "linked task")}>
             {view.found_in ? (
-              <a className="link-row" href={taskHref(view.found_in.id)}>
+              <a className="link-row" href={hrefOf.task(view.found_in.id)}>
                 <span className="id">from #{view.found_in.id}</span>
                 <span className="t">{taskTitle(view.found_in).title}</span>
               </a>
             ) : null}
             {view.follow_ups.map((f) => (
-              <a key={f.id} className="link-row" href={taskHref(f.id)}>
+              <a key={f.id} className="link-row" href={hrefOf.task(f.id)}>
                 <span className="id">#{f.id}</span>
                 <span className="t">{taskTitle(f).title}</span>
                 <span className="quiet">{f.state === "done" ? "shipped" : `${f.state} at ${f.station}`}</span>

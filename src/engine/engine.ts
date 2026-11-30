@@ -470,17 +470,20 @@ export class Engine {
    * Claims the oldest pending judge check for one of the agent's roles.
    * Never returns a check on work this agent (by session or by name) produced.
    */
-  claimCheck(agentId: string, role?: string) {
+  claimCheck(agentId: string, role?: string, sameSession: string[] = []) {
     this.sweep();
     const agent = this.agent(agentId);
     if (role && !agent.roles.includes(role)) throw new EngineError(`Agent "${agent.name}" did not register role "${role}"`);
     const roles = role ? [role] : agent.roles;
     if (!roles.length) throw new EngineError("Register with a judge role (see factory_describe) to grade work.");
+    // Never this agent, nor another agent of the same MCP session or the same Claude Code session.
+    const mine = [...new Set([agent.id, ...sameSession])];
     const next = this.db.prepare(
       `SELECT c.id, c.attempt_id, c.name, c.role, c.idx, a.task_id, a.station, a.n, a.outputs_index_json, a.evidence_json
        FROM checks c JOIN attempts a ON a.id = c.attempt_id JOIN agents ag ON ag.id = a.agent_id
        WHERE c.status = 'pending' AND c.role IN (${roles.map(() => "?").join(",")})
-         AND a.agent_id != ? AND ag.name != ?
+         AND a.agent_id NOT IN (${mine.map(() => "?").join(",")}) AND ag.name != ?
+         AND (ag.client_session IS NULL OR ag.client_session IS NOT (SELECT client_session FROM agents WHERE id = ?))
        ORDER BY c.id LIMIT 1`,
     );
     type Pending = { id: number; attempt_id: number; name: string; role: string; idx: number; task_id: number; station: string; n: number; outputs_index_json: string | null; evidence_json: string | null };
@@ -489,7 +492,7 @@ export class Engine {
     let row: Pending | undefined;
     let resolved: ReturnType<Engine["resolveJudge"]> = null;
     while (!resolved) {
-      row = next.get(...roles, agent.id, agent.name) as Pending | undefined;
+      row = next.get(...roles, ...mine, agent.name, agent.id) as Pending | undefined;
       if (!row) return null;
       resolved = this.resolveJudge(row);
     }
@@ -499,20 +502,13 @@ export class Engine {
     this.db.prepare("UPDATE checks SET status = 'claimed', run_by = ?, lease_until = ?, claimed_at = ? WHERE id = ?").run(agent.id, lease, this.ts(), row.id);
     this.event(row.task_id, "check_claimed", `agent:${agent.name}`, { check: row.name, check_id: row.id, attempt_id: row.attempt_id });
 
-    const index: Record<string, string> = row.outputs_index_json ? JSON.parse(row.outputs_index_json) : {};
-    const outputs = Object.fromEntries(
-      Object.entries(index).map(([name, file]) => {
-        const p = join(this.root, file);
-        return [name, existsSync(p) ? readFileSync(p, "utf8") : "(missing file)"];
-      }),
-    );
-    const rubricPath = join(this.root, check.rubric);
+    const outputs = this.readOutputs(parseIndex(row.outputs_index_json));
     return {
       check: { id: row.id, name: row.name, role: row.role, pass: check.pass, lease_until: lease },
       task: { id: row.task_id, brief: this.task(row.task_id).brief },
       station: { id: station.id, description: station.description },
       attempt: { id: row.attempt_id, n: row.n },
-      rubric: existsSync(rubricPath) ? readFileSync(rubricPath, "utf8") : `(missing rubric ${check.rubric})`,
+      rubric: this.readRel(check.rubric, `(missing rubric ${check.rubric})`),
       guides: this.guidesFor(row.role),
       upstream: this.upstreamOutputs(row.task_id, station.id),
       human_notes: this.humanNotes(row.task_id),
@@ -589,6 +585,9 @@ export class Engine {
       .run(status, score, comments, this.ts(), checkId);
     this.event(row.task_id, `check_${status}`, `agent:${agent.name}`, { check: row.name, type: "judge", score, rule: check.pass, check_id: checkId });
     await this.measureCheckCost(row.task_id, checkId, agent.id);
+    if (!this.isChecking(row.task_id, station.id)) {
+      return { check: { id: checkId, name: row.name, status, score }, ...this.leftChecking(row.task_id, row.attempt_id, row.name, []), task: this.task(row.task_id) };
+    }
 
     if (!passed) {
       this.failAttempt(row.task_id, row.attempt_id, station, `Check "${row.name}" failed on attempt ${row.n} (score ${score}, needs ${check.pass}):\n${comments}`);
@@ -613,7 +612,15 @@ export class Engine {
       this.event(taskId, "checks_error", "system", { attempt_id: attemptId, error: message });
       const row = this.db.prepare("SELECT station, n, status FROM attempts WHERE id = ?").get(attemptId) as { station: string; n: number; status: string } | undefined;
       if (row && row.status === "submitted" && this.task(taskId).state === "checking") {
-        this.failAttempt(taskId, attemptId, this.station(row.station), `Checks could not run on attempt ${row.n}: ${message}`);
+        const station = this.factory.stations.find((s) => s.id === row.station);
+        const feedback = `Checks could not run on attempt ${row.n}: ${message}`;
+        if (station) this.failAttempt(taskId, attemptId, station, feedback);
+        else {
+          // The station left the factory: moving the task is for a person, so it waits blocked with the reason.
+          this.db.prepare("UPDATE attempts SET status = 'failed' WHERE id = ?").run(attemptId);
+          this.setState(taskId, "blocked", feedback);
+          this.event(taskId, "task_blocked", "system", { reason: "station removed", station: row.station });
+        }
       }
       return { checks: [], error: message };
     } finally {
@@ -658,11 +665,6 @@ export class Engine {
     return { tasks, done: Promise.all(runs) };
   }
 
-  /** True while this attempt's checks run in this process. */
-  checksRunning(attemptId: number): boolean {
-    return this.checksInFlight.has(attemptId);
-  }
-
   /** The task a check belongs to (for replies that come back before the check run ends). */
   taskOfCheck(checkId: number): number | null {
     const row = this.db.prepare("SELECT a.task_id FROM checks c JOIN attempts a ON a.id = c.attempt_id WHERE c.id = ?").get(checkId) as { task_id: number } | undefined;
@@ -681,7 +683,7 @@ export class Engine {
       outputs_index_json: string | null;
     };
     const station = this.station(attempt.station);
-    const index: Record<string, string> = attempt.outputs_index_json ? JSON.parse(attempt.outputs_index_json) : {};
+    const index = parseIndex(attempt.outputs_index_json);
     // Every declared output gets a path, sent or not, so a command check can write one (the dev template's diff).
     const dir = this.attemptDir(taskId, station.id, attempt.id);
     mkdirSync(dir, { recursive: true });
@@ -716,6 +718,7 @@ export class Engine {
       const before = Object.fromEntries(Object.entries(paths).map(([name, file]) => [name, fileStamp(join(this.root, file))]));
       if (check.type === "holdout") env.TINYFAB_HOLDOUT_DIR = expandHome(check.files);
       const r = await runCommand(check.run, { cwd: this.root, env, timeoutS: check.timeout_s });
+      if (!this.isChecking(taskId, station.id)) return this.leftChecking(taskId, attempt.id, check.name, results);
 
       // Holdout: agents only ever see the score and the scorer's own summary, never its log.
       const verdict = check.type === "holdout" ? readVerdict(r.output, r.passed) : null;
@@ -742,9 +745,22 @@ export class Engine {
       }
     }
 
+    if (!this.isChecking(taskId, station.id)) return { checks: results };
     this.db.prepare("UPDATE attempts SET status = 'passed' WHERE id = ?").run(attempt.id);
     this.passStation(taskId, station, "system");
     return { checks: results };
+  }
+
+  /** True while the task still waits on this station's checks (not cancelled or moved meanwhile). */
+  private isChecking(taskId: number, stationId: string): boolean {
+    const t = this.task(taskId);
+    return t.state === "checking" && t.station === stationId;
+  }
+
+  /** A check ended after the task left "checking" (cancelled, for example): its result is not acted on. */
+  private leftChecking(taskId: number, attemptId: number, check: string, results: unknown[]) {
+    this.event(taskId, "check_result_ignored", "system", { attempt_id: attemptId, check, state: this.task(taskId).state });
+    return { checks: results, ignored: true };
   }
 
   /**
@@ -946,10 +962,7 @@ export class Engine {
          WHERE a.id IN (SELECT MAX(id) FROM attempts WHERE task_id = ? AND status = 'passed' GROUP BY station) ORDER BY a.id`,
       )
       .all(taskId) as { id: number; station: string; outputs_index_json: string | null; agent: string | null }[];
-    const read = (file: string) => {
-      const p = join(this.root, file);
-      return existsSync(p) ? readFileSync(p, "utf8") : "";
-    };
+    const read = (file: string) => this.readRel(file, "");
     let card: {
       station: string;
       by: string | null;
@@ -959,11 +972,11 @@ export class Engine {
     } | null = null;
     let size: { files: number; added: number; removed: number } | null = null;
     for (const a of latest) {
-      const index: Record<string, string> = a.outputs_index_json ? JSON.parse(a.outputs_index_json) : {};
+      const index = parseIndex(a.outputs_index_json);
+      const station = this.factory.stations.find((s) => s.id === a.station);
       if (index[DECISION_OUTPUT]) {
         // Short text outputs next to the card (the post, the verdict) so the human reads the work, not only a summary of it.
-        const st = this.factory.stations.find((x) => x.id === a.station);
-        const work = (st?.outputs ?? [])
+        const work = (station?.outputs ?? [])
           .filter((o) => o.kind === "text" && o.name !== DECISION_OUTPUT && index[o.name])
           .map((o) => ({ name: o.name, text: read(index[o.name]!) }))
           .filter((o) => o.text.length <= 2000);
@@ -971,7 +984,6 @@ export class Engine {
         const sections = parseCard(read(index[DECISION_OUTPUT]));
         card = { station: a.station, by: a.agent, sections, impact: parseImpact(sections.Impact), work };
       }
-      const station = this.factory.stations.find((s) => s.id === a.station);
       const diff = station?.outputs.find((o) => o.kind === "diff");
       if (diff && index[diff.name]) size = diffSize(read(index[diff.name]));
     }
@@ -1021,7 +1033,7 @@ export class Engine {
     const tasks = (rows as { id: number; state: string }[]).map((t) => {
       if (t.state !== "awaiting_approval") return t;
       const g = this.gateView(t.id);
-      return { ...t, recommendation: g.card?.sections.Recommendation?.split("\n")[0] ?? null, all_checks_passed: g.all_checks_passed };
+      return { ...t, recommendation: firstPlainLine(g.card?.sections.Recommendation), all_checks_passed: g.all_checks_passed };
     });
     return { stations: this.factory.stations.map((s) => ({ id: s.id, role: s.role ?? null, gate: s.gate, description: s.description ?? null })), tasks };
   }
@@ -1037,8 +1049,7 @@ export class Engine {
       const files = (a.outputs ?? {}) as Record<string, string>;
       const contents = Object.fromEntries(
         Object.entries(files).map(([name, file]) => {
-          const p = join(this.root, file);
-          const text = existsSync(p) ? readFileSync(p, "utf8") : "(missing file)";
+          const text = this.readRel(file);
           return [name, { file, text: text.length > MAX ? text.slice(0, MAX) + "\n[truncated]" : text }];
         }),
       );
@@ -1246,20 +1257,12 @@ export class Engine {
          ORDER BY id`,
       )
       .all(taskId, stationId) as { station: string; outputs_index_json: string | null }[];
-    return rows.map((r) => ({ station: r.station, index: (r.outputs_index_json ? JSON.parse(r.outputs_index_json) : {}) as Record<string, string> }));
+    return rows.map((r) => ({ station: r.station, index: parseIndex(r.outputs_index_json) }));
   }
 
   /** Outputs of the latest passed attempt at every other station this task went through (e.g. the approved plan). */
   private upstreamOutputs(taskId: number, stationId: string) {
-    return this.upstreamIndexes(taskId, stationId).map(({ station, index }) => {
-      const outputs = Object.fromEntries(
-        Object.entries(index).map(([name, file]) => {
-          const p = join(this.root, file);
-          return [name, existsSync(p) ? readFileSync(p, "utf8") : "(missing file)"];
-        }),
-      );
-      return { station, outputs };
-    });
+    return this.upstreamIndexes(taskId, stationId).map(({ station, index }) => ({ station, outputs: this.readOutputs(index) }));
   }
 
   private previousAttempts(taskId: number, stationId: string) {
@@ -1275,11 +1278,21 @@ export class Engine {
     }));
   }
 
+  /** A file under the project root as text, or `missing` when it is not there. */
+  private readRel(file: string, missing = "(missing file)"): string {
+    const p = join(this.root, file);
+    return existsSync(p) ? readFileSync(p, "utf8") : missing;
+  }
+
+  /** The contents of every output in an index. */
+  private readOutputs(index: Record<string, string>): Record<string, string> {
+    return Object.fromEntries(Object.entries(index).map(([name, file]) => [name, this.readRel(file)]));
+  }
+
   private instructionsOf(s: Station): string | null {
     if (!s.instructions) return null;
     if (looksLikePath(s.instructions)) {
-      const p = join(this.root, s.instructions);
-      return existsSync(p) ? readFileSync(p, "utf8") : `(missing file ${s.instructions})`;
+      return this.readRel(s.instructions, `(missing file ${s.instructions})`);
     }
     return s.instructions;
   }
@@ -1287,10 +1300,7 @@ export class Engine {
   private guidesFor(role: string) {
     return this.factory.guides
       .filter((g) => !g.for || g.for.includes(role))
-      .map((g) => {
-        const p = join(this.root, g.path);
-        return { path: g.path, content: existsSync(p) ? readFileSync(p, "utf8") : "(missing file)" };
-      });
+      .map((g) => ({ path: g.path, content: this.readRel(g.path) }));
   }
 
   private leaseUntil(s: Station): string {
@@ -1321,6 +1331,17 @@ export class Engine {
     const e = { id: Number(res.lastInsertRowid), type, task_id: taskId };
     for (const fn of this.listeners) fn(e);
   }
+}
+
+/** The first non-blank line of a card section, without list marks, emphasis or code ticks; null when empty. */
+function firstPlainLine(text: string | undefined): string | null {
+  const line = (text ?? "").split("\n").map((l) => l.replace(/^\s*(?:[-*]|\d+\.)\s+/, "").replace(/[*_`]/g, "").trim()).find(Boolean);
+  return line ?? null;
+}
+
+/** An attempt's output index (output name to file path, relative to the root); empty when there is none. */
+function parseIndex(json: unknown): Record<string, string> {
+  return json ? (JSON.parse(String(json)) as Record<string, string>) : {};
 }
 
 /** Modification time and content hash of a file, or null when it does not exist: tells whether a check wrote it. */
@@ -1420,14 +1441,19 @@ export function parseImpact(text: string | undefined): Impact | null {
   return out.for_you && out.code && out.other ? (out as Impact) : null;
 }
 
-function diffSize(diff: string): { files: number; added: number; removed: number } {
+export function diffSize(diff: string): { files: number; added: number; removed: number } {
   let files = 0;
   let added = 0;
   let removed = 0;
+  let inHunk = false;
   for (const line of diff.split("\n")) {
-    if (line.startsWith("diff --git")) files++;
-    else if (line.startsWith("+") && !line.startsWith("+++")) added++;
-    else if (line.startsWith("-") && !line.startsWith("---")) removed++;
+    if (line.startsWith("diff --git")) {
+      files++;
+      inHunk = false;
+    } else if (line.startsWith("@@")) inHunk = true;
+    else if (!inHunk && (line.startsWith("--- ") || line.startsWith("+++ "))) continue; // a file header
+    else if (line.startsWith("+")) added++;
+    else if (line.startsWith("-")) removed++;
   }
   return { files, added, removed };
 }
