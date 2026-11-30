@@ -1,5 +1,7 @@
 // Factory (design mock v3): how the line is built. One card per station, joined edge to edge, your
-// desk tinted yellow, then "Shipped"; the meta line, and the versions behind a closed row. Read-only.
+// desk tinted yellow, then "Shipped". Every card has the same parts: who works it (an ant), what it
+// makes and checks, and at its foot where work goes next. The meta line, and the versions behind a
+// closed row. Read-only.
 import { useMemo } from "react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { type FactoryDescription, factoryModel } from "@/lib/factory";
@@ -21,7 +23,7 @@ export function FactoryPage({ factory, now }: { factory: FactoryDescription | nu
               {c.num} {c.title}
             </h2>
             <div className="role">
-              {c.role ? <AntMark /> : null}
+              <AntMark />
               {c.who}
             </div>
             <ul>
@@ -31,11 +33,11 @@ export function FactoryPage({ factory, now }: { factory: FactoryDescription | nu
                 </li>
               ))}
             </ul>
-            {c.notes.map((n) => (
-              <p key={n} className="note">
-                {n}
-              </p>
-            ))}
+            <ul className="rules" aria-label="Where work goes next">
+              {c.rules.map((r) => (
+                <li key={r}>{r}</li>
+              ))}
+            </ul>
           </li>
         ))}
       </ol>

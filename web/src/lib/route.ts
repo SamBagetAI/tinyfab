@@ -1,11 +1,11 @@
-// Hash routes, so the server only ever serves "/": #/ (the board), #/floor, #/metrics, #/factory, #/task/<id>.
+// Hash routes, so the server only ever serves "/": #/ (the floor strip and the board), #/metrics,
+// #/factory, #/task/<id>. The old #/floor opens Home, where the floor now sits above the board.
 import { useEffect, useState } from "react";
 
-export type Route = { page: "home" } | { page: "floor" } | { page: "metrics" } | { page: "factory" } | { page: "task"; id: number };
+export type Route = { page: "home" } | { page: "metrics" } | { page: "factory" } | { page: "task"; id: number };
 
 export function parseRoute(hash: string): Route {
   const path = hash.replace(/^#\/?/, "");
-  if (path === "floor") return { page: "floor" };
   if (path === "metrics") return { page: "metrics" };
   if (path === "factory") return { page: "factory" };
   const task = /^task\/(\d+)$/.exec(path);
@@ -15,7 +15,6 @@ export function parseRoute(hash: string): Route {
 
 export const hrefOf = {
   home: "#/",
-  floor: "#/floor",
   metrics: "#/metrics",
   factory: "#/factory",
   task: (id: number) => `#/task/${id}`,

@@ -1,6 +1,6 @@
 // Home: the column board of the line. One column per station in factory order, a card per task, then
 // Shipped. A station only you work is titled "Your desk" and tinted; a card that needs you carries the
-// yellow NEEDS YOU tag, so yellow still means only "needs you". The animated floor is on #/floor.
+// yellow NEEDS YOU tag, so yellow still means only "needs you". The animated floor sits above it (FloorStrip).
 // On a phone the columns scroll sideways, one per screen, and the board opens on the column that
 // needs you (else the first with work). Read-only.
 import { useEffect, useMemo, useRef, useState } from "react";

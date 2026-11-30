@@ -70,11 +70,11 @@ describe("web column board", () => {
 });
 
 describe("web routes", () => {
-  it("Home is the board and the floor has its own tab", () => {
+  it("Home holds the floor strip and the board; the old #/floor opens Home", () => {
     expect(parseRoute("")).toEqual({ page: "home" });
     expect(parseRoute("#/")).toEqual({ page: "home" });
-    expect(parseRoute("#/floor")).toEqual({ page: "floor" });
-    expect(parseRoute(hrefOf.floor)).toEqual({ page: "floor" });
+    expect(parseRoute("#/floor")).toEqual({ page: "home" });
+    expect(parseRoute(hrefOf.home)).toEqual({ page: "home" });
     expect(parseRoute("#/task/12")).toEqual({ page: "task", id: 12 });
   });
 });
