@@ -20,12 +20,15 @@ You write down how a piece of work gets done: the steps, who does each one, what
 Your agents (Claude Code, Codex, Gemini CLI, any MCP client) connect, take tasks and hand back their work.
 tinyfab runs the checks, sends failures back with feedback, and stops at your gates.
 
-- **Any kind of work.** Posts and emails, code, research: you define the stations in one file.
+- **Any kind of work.** Posts and emails, code, research: you define the stations in one file, or
+  describe your work to Claude and agree on the line it proposes. Nine example lines to start from.
 - **The builder never grades itself.** Scripts, judge agents with your rubric, and hidden tests the
   agents cannot see.
 - **One card at each gate.** Impact (for you, the code, the rest), what changes, your conditions, the checks, the risk, a recommendation.
   The details fold away.
 - **Nothing leaves without you.** tinyfab never publishes, sends, merges or deploys.
+- **It learns from your rejections.** A reject becomes a one-line lesson for that station, added to
+  its guide only when you accept it.
 - **Everything is traced.** Every attempt, check and decision, with costs, in a live read-only UI.
 
 ## Try it
@@ -36,7 +39,8 @@ describe your work ([how it goes](docs/guide.md#design-your-factory-from-claude)
 
 ```bash
 npm install -g github:SamBagetAI/tinyfab
-tinyfab init --template content   # or: dev (issue to tested branch), blank
+tinyfab templates                 # the example lines: content, dev, article, newsletter, ...
+tinyfab init --template content   # or any other from the list
 tinyfab serve                     # MCP at /mcp, UI at http://127.0.0.1:4317
 tinyfab mcp-config                # how to connect Claude Code (or: mcp-config codex, mcp-config gemini)
 ```
