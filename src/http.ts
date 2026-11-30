@@ -121,7 +121,8 @@ export async function startServer(engine: Engine, port: number, host = "127.0.0.
   const handleApi = (path: string, res: ServerResponse) => {
     if (path === "/api/board") return send(res, 200, engine.board());
     if (path === "/api/metrics") return send(res, 200, engine.metrics());
-    if (path === "/api/factory") return send(res, 200, { ...engine.describe(), versions: engine.factoryVersions(), version: VERSION });
+    if (path === "/api/factory") return send(res, 200, { ...engine.describe(), versions: engine.factoryVersions(), version: VERSION, learnings: engine.learningSummary() });
+    if (path === "/api/learnings") return send(res, 200, engine.learnings());
     if (path === "/api/events") return send(res, 200, engine.recentEvents());
     const m = /^\/api\/tasks\/(\d+)$/.exec(path);
     if (m) return send(res, 200, engine.taskView(Number(m[1])));

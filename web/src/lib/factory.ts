@@ -1,6 +1,7 @@
 // The Factory page model (design mock v3), from /api/factory: how the line is built, one card per
 // station, your desk for human steps, then "Shipped". Holdout checks show as "hidden", never their files.
 import { ago } from "./format";
+import type { LearningSummary } from "./learnings";
 
 export interface FactoryStation {
   id: string;
@@ -21,6 +22,8 @@ export interface FactoryDescription {
   roles?: Record<string, unknown>;
   stations: FactoryStation[];
   versions?: { id: number; at: string; hash: string; reason: string | null }[];
+  /** Open proposals and how many lines each station file holds. */
+  learnings?: LearningSummary;
 }
 
 export interface Card {

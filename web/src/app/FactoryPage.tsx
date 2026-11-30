@@ -6,12 +6,15 @@ import { useMemo } from "react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { type FactoryDescription, factoryModel } from "@/lib/factory";
 import { ago } from "@/lib/format";
+import { stationLearningLines } from "@/lib/learnings";
 import { AntMark } from "./AntMark";
+import { LearningList } from "./Learnings";
 
 export function FactoryPage({ factory, now }: { factory: FactoryDescription | null; now?: number }) {
   const m = useMemo(() => (factory ? factoryModel(factory, now) : null), [factory, now]);
   if (!factory || !m) return null;
   const at = now ?? Date.now();
+  const learned = factory.learnings ? stationLearningLines(factory.learnings, factory.stations.map((s) => s.id)) : [];
   return (
     <div className="page factory">
       <h1 className="fx-name">{factory.name}</h1>
@@ -46,6 +49,14 @@ export function FactoryPage({ factory, now }: { factory: FactoryDescription | nu
           <span key={x}>{x}</span>
         ))}
       </div>
+      {learned.length ? (
+        <ul className="fx-learned" aria-label="Learnings per station">
+          {learned.map((l) => (
+            <li key={l}>{l}</li>
+          ))}
+        </ul>
+      ) : null}
+      <LearningList learnings={factory.learnings?.waiting ?? []} label="Learnings waiting for you" />
       {factory.versions?.length ? (
         <Collapsible className="more">
           <CollapsibleTrigger className="more-toggle">

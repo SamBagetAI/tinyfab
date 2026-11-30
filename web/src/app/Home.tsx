@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type Board, type Card, type Column, columnsModel, doneCountOf, SHIPPED, startColumn } from "@/lib/board";
 import { ago } from "@/lib/format";
+import { waitingLabel } from "@/lib/learnings";
 import { hrefOf } from "@/lib/route";
 
 export interface Factory {
@@ -38,12 +39,18 @@ export function Home({ board, factory, error }: { board: Board | null; factory: 
   }
   if (!columns) return null;
   const empty = columns.every((c) => c.count === 0);
+  const learnings = waitingLabel(board?.learnings_waiting);
 
   return (
     <>
       {error ? (
         <p className="notice" role="alert">
           Live updates stopped: {error}
+        </p>
+      ) : null}
+      {learnings ? (
+        <p className="board-learnings">
+          <a href={hrefOf.factory}>{learnings}</a>
         </p>
       ) : null}
       {empty ? <p className="empty board-empty">Nothing on the line yet. Ask your agent to create a task.</p> : null}

@@ -7,6 +7,7 @@ import { runCommand } from "./checks.js";
 import { computeMetrics } from "./metrics.js";
 import { priceUsage } from "./pricing.js";
 import { defaultClaudeDir, isSessionId, readSessionUsage } from "./usage.js";
+import { LEARNING_EDIT_MAX, type LearningRow, type LearningSource, appendLearning, learningLine, learningText, learningsFile, normalizeLearning, readLearnings } from "./learnings.js";
 
 export type TaskState =
   | "queued"
@@ -361,6 +362,7 @@ export class Engine {
         checks: checks.filter((c) => c.attempt_id === a.id),
       })),
       approvals,
+      learnings: this.learnings({ task_id: taskId }),
     };
   }
 
@@ -411,7 +413,7 @@ export class Engine {
         limits: station.limits,
         lease_until: lease,
       },
-      guides: this.guidesFor(role),
+      guides: [...this.guidesFor(role), ...this.learningGuides(station.id)],
       upstream: this.upstreamOutputs(row.id, station.id),
       human_notes: this.humanNotes(row.id),
       ...(station.decision_card ? { decision_card: { format: DECISION_FORMAT, conditions_to_address: this.humanNotes(row.id) } } : {}),
@@ -555,7 +557,7 @@ export class Engine {
       station: { id: station.id, description: station.description },
       attempt: { id: row.attempt_id, n: row.n },
       rubric: this.readRel(check.rubric, `(missing rubric ${check.rubric})`),
-      guides: this.guidesFor(row.role),
+      guides: [...this.guidesFor(row.role), ...this.learningGuides(station.id)],
       upstream: this.upstreamOutputs(row.task_id, station.id),
       human_notes: this.humanNotes(row.task_id),
       outputs,
@@ -636,6 +638,7 @@ export class Engine {
     }
 
     if (!passed) {
+      this.proposeLearning(row.task_id, station.id, comments, "judge");
       this.failAttempt(row.task_id, row.attempt_id, station, `Check "${row.name}" failed on attempt ${row.n} (score ${score}, needs ${check.pass}):\n${comments}`);
       return { check: { id: checkId, name: row.name, status, score }, task: this.task(row.task_id) };
     }
@@ -967,13 +970,16 @@ export class Engine {
     const actor = `human(via ${via.name})`;
     const target = sendTo ? this.station(sendTo).id : station.role ? station.id : this.lastWorkedStation(taskId);
     const feedback = `Rejected at "${station.id}": ${note}`;
+    let learning: number | null = null;
     if (!target) {
       this.setState(taskId, "blocked", feedback);
       this.event(taskId, "task_blocked", actor, { reason: "rejected, no station to send back to" });
     } else {
+      learning = this.proposeLearning(taskId, target, note, "reject");
       this.enterStation(taskId, target, feedback, actor);
     }
-    return this.task(taskId);
+    // Only a learning this reject proposed or counted, never an older one from the same task.
+    return { ...this.task(taskId), ...(learning !== null ? { learning_proposed: this.learning(learning) } : {}) };
   }
 
   unblock(taskId: number, note: string, viaAgentId: string) {
@@ -982,6 +988,58 @@ export class Engine {
     if (task.state !== "blocked") throw new EngineError(`Task ${taskId} is ${task.state}, not blocked`);
     this.enterStation(taskId, task.station, note ? `Unblocked: ${note}` : task.feedback, `human(via ${via.name})`);
     return this.task(taskId);
+  }
+
+  /** HUMAN ACTION. Appends a proposed learning (or the person's rewrite of it) to its station file. */
+  acceptLearning(learningId: number, text: string | undefined, viaAgentId: string) {
+    const via = this.agent(viaAgentId);
+    const row = this.openLearning(learningId);
+    const line = text === undefined ? row.text : text.trim();
+    if (!line) throw new EngineError("text must not be empty; leave it out to keep the proposed text");
+    if (/[\r\n]/.test(line)) throw new EngineError("A learning is one line");
+    if (line.length > LEARNING_EDIT_MAX) throw new EngineError(`text is ${line.length} characters, over the limit of ${LEARNING_EDIT_MAX}. Keep it to one short line.`);
+    const actor = `human(via ${via.name})`;
+    // The file is the truth: a line already there (added by hand, say) is not written twice.
+    const already = readLearnings(this.root, row.station).some((l) => normalizeLearning(l) === normalizeLearning(line));
+    const file = already ? learningsFile(row.station) : appendLearning(this.root, row.station, learningLine(line, row.task_id, this.ts()));
+    this.db
+      .prepare("UPDATE learnings SET state = 'accepted', text = ?, norm = ?, decided_at = ?, decided_by = ? WHERE id = ?")
+      .run(line, normalizeLearning(line), this.ts(), actor, learningId);
+    this.event(row.task_id, "learning_accepted", actor, { learning_id: learningId, station: row.station, text: line, edited: line !== row.text, file, written: !already });
+    return { learning: this.learning(learningId), file };
+  }
+
+  /** HUMAN ACTION. Closes a proposed learning without writing anything; it may be proposed again later. */
+  dropLearning(learningId: number, note: string | undefined, viaAgentId: string) {
+    const via = this.agent(viaAgentId);
+    const row = this.openLearning(learningId);
+    const actor = `human(via ${via.name})`;
+    this.db
+      .prepare("UPDATE learnings SET state = 'dropped', decided_at = ?, decided_by = ?, note = ? WHERE id = ?")
+      .run(this.ts(), actor, note?.trim() || null, learningId);
+    this.event(row.task_id, "learning_dropped", actor, { learning_id: learningId, station: row.station, note: note?.trim() || null });
+    return { learning: this.learning(learningId) };
+  }
+
+  /** Learnings, newest first, filtered by state, station or a task that gave the reason. */
+  learnings(filter: { state?: string; station?: string; task_id?: number; limit?: number } = {}): LearningRow[] {
+    const where: string[] = [];
+    const args: (string | number)[] = [];
+    if (filter.state) (where.push("state = ?"), args.push(filter.state));
+    if (filter.station) (where.push("station = ?"), args.push(filter.station));
+    if (filter.task_id !== undefined) (where.push("EXISTS (SELECT 1 FROM json_each(task_ids_json) WHERE value = ?)"), args.push(filter.task_id));
+    const rows = this.db
+      .prepare(`SELECT * FROM learnings ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY id DESC LIMIT ?`)
+      .all(...args, filter.limit ?? 100) as unknown as StoredLearning[];
+    return rows.map(toLearning);
+  }
+
+  /** For the factory page: open proposals, and how many lines each station file holds. */
+  learningSummary() {
+    return {
+      waiting: this.learnings({ state: "proposed" }),
+      accepted: Object.fromEntries(this.factory.stations.map((s) => [s.id, readLearnings(this.root, s.id).length])),
+    };
   }
 
   cancel(actor: string, taskId: number, reason: string) {
@@ -1105,7 +1163,8 @@ export class Engine {
     const tasks = (rows as { id: number; state: string }[]).map((t) => {
       return t.state === "awaiting_approval" ? { ...t, ...this.gateSummary(t.id) } : t;
     });
-    return { stations: this.factory.stations.map((s) => ({ id: s.id, role: s.role ?? null, gate: s.gate, description: s.description ?? null })), tasks };
+    const waiting = (this.db.prepare("SELECT COUNT(*) AS n FROM learnings WHERE state = 'proposed'").get() as { n: number }).n;
+    return { stations: this.factory.stations.map((s) => ({ id: s.id, role: s.role ?? null, gate: s.gate, description: s.description ?? null })), tasks, learnings_waiting: waiting };
   }
 
   /** One task with output contents, checks, approvals and its full trace, agent ids resolved to names. */
@@ -1137,6 +1196,7 @@ export class Engine {
       gate: this.gateView(taskId),
       attempts,
       approvals: detail.approvals,
+      learnings: detail.learnings,
       trace: this.trace(taskId),
     };
   }
@@ -1373,6 +1433,55 @@ export class Engine {
       .map((g) => ({ path: g.path, content: this.readRel(g.path) }));
   }
 
+  /** A station's accepted learnings, as a guide, when its file exists. */
+  private learningGuides(stationId: string) {
+    const path = learningsFile(stationId);
+    return existsSync(join(this.root, path)) ? [{ path, content: this.readRel(path) }] : [];
+  }
+
+  /**
+   * Turns a reason into a proposed learning for a station. A reason already in the station file is
+   * skipped; one that matches an open proposal from another task adds to its `seen` count (one per
+   * task, so a retry repeating the reason counts nothing) instead of a new row. Built by tinyfab from
+   * the text, never by a model, and never written to a file here. Returns the id it created or
+   * counted, or null when it did neither.
+   */
+  private proposeLearning(taskId: number, stationId: string, reason: string, source: LearningSource): number | null {
+    const text = learningText(reason);
+    if (!text) return null;
+    const norm = normalizeLearning(text);
+    if (!norm || readLearnings(this.root, stationId).some((l) => normalizeLearning(l) === norm)) return null;
+    const open = this.db
+      .prepare("SELECT id, seen, task_ids_json FROM learnings WHERE state = 'proposed' AND station = ? AND norm = ?")
+      .get(stationId, norm) as { id: number; seen: number; task_ids_json: string } | undefined;
+    if (open) {
+      const ids = JSON.parse(open.task_ids_json) as number[];
+      if (ids.includes(taskId)) return null;
+      ids.push(taskId);
+      this.db.prepare("UPDATE learnings SET seen = ?, task_ids_json = ? WHERE id = ?").run(ids.length, JSON.stringify(ids), open.id);
+      this.event(taskId, "learning_seen_again", "system", { learning_id: open.id, station: stationId, source, seen: ids.length });
+      return open.id;
+    }
+    const res = this.db
+      .prepare("INSERT INTO learnings (station, text, norm, state, source, task_id, seen, task_ids_json, created_at) VALUES (?, ?, ?, 'proposed', ?, ?, 1, ?, ?)")
+      .run(stationId, text, norm, source, taskId, JSON.stringify([taskId]), this.ts());
+    const id = Number(res.lastInsertRowid);
+    this.event(taskId, "learning_proposed", "system", { learning_id: id, station: stationId, source, text });
+    return id;
+  }
+
+  private learning(id: number): LearningRow {
+    const row = this.db.prepare("SELECT * FROM learnings WHERE id = ?").get(id) as unknown as StoredLearning | undefined;
+    if (!row) throw new EngineError(`Unknown learning ${id}`);
+    return toLearning(row);
+  }
+
+  private openLearning(id: number): LearningRow {
+    const row = this.learning(id);
+    if (row.state !== "proposed") throw new EngineError(`Learning ${id} is already ${row.state}`);
+    return row;
+  }
+
   private leaseUntil(s: Station): string {
     const min = s.limits.lease_minutes ?? DEFAULT_LEASE_MIN;
     return new Date(this.now().getTime() + min * 60_000).toISOString();
@@ -1401,6 +1510,13 @@ export class Engine {
     const e = { id: Number(res.lastInsertRowid), type, task_id: taskId };
     for (const fn of this.listeners) fn(e);
   }
+}
+
+type StoredLearning = Omit<LearningRow, "task_ids"> & { task_ids_json: string; norm: string };
+
+/** A learnings row as readers see it: task ids parsed, the compare form left out. */
+function toLearning({ task_ids_json, norm: _norm, ...r }: StoredLearning): LearningRow {
+  return { ...r, task_ids: JSON.parse(task_ids_json) as number[] };
 }
 
 /** The first non-blank line of a card section, without list marks, emphasis or code ticks; null when empty. */

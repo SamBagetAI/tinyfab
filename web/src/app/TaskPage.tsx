@@ -18,6 +18,7 @@ import {
   type TaskView,
   type ViewCheck,
 } from "@/lib/task";
+import { LearningList } from "./Learnings";
 
 
 /** Fetches /api/tasks/:id and refetches on every live event (`tick`). */
@@ -79,6 +80,7 @@ export function TaskBody({ view }: { view: TaskView }) {
             <p className="hint">{m.hint}</p>
           </>
         ) : null}
+        <LearningList learnings={view.learnings ?? []} label="Learnings from this task" />
       </div>
       <History view={view} />
     </article>

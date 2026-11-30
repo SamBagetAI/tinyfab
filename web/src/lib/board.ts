@@ -29,6 +29,8 @@ export interface BoardTask {
 export interface Board {
   stations: BoardStation[];
   tasks: BoardTask[];
+  /** Proposed learnings that wait for a person. */
+  learnings_waiting?: number;
 }
 
 /** One cell of the track: a station in factory order, or the last "shipped" cell. */

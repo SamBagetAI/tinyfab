@@ -270,10 +270,13 @@ One local server process serves MCP (Streamable HTTP on `127.0.0.1`) and the UI.
 | `task_approve(task_id, note?)` | human via agent | Passes a gate or human check |
 | `task_reject(task_id, note, send_to?)` | human via agent | Fails a gate, with feedback and optional target station |
 | `task_unblock(task_id, note)` | human via agent | Returns a blocked task to the queue |
+| `learning_list(state?, station?, task_id?)` | any | Proposed, accepted and dropped learnings |
+| `learning_accept(learning_id, text?)` | human via agent | Appends a proposed learning (or the human's rewrite) to `learnings/<station>.md` |
+| `learning_drop(learning_id, note?)` | human via agent | Closes a proposed learning; writes nothing |
 | `task_cancel(task_id, reason)` | any | Cancels a task |
 | `trace_get(task_id)` | any | Full event history of a task |
 
-**Human actions over MCP.** `task_approve`, `task_reject`, `task_unblock` and `task_create_at` are recorded with `actor: human` and the agent session that relayed them. Agents can only create tasks at the first station (`task_create`); placing a task at a later station is `task_create_at`, a human action, so no agent can skip the first gate. Decision: these tools (and `factory_update`) must stay on "ask every time" in the agent's permission settings, so each approval is a human click. `tinyfab mcp-config` prints the permission snippet next to the connection snippet, and `tinyfab serve` warns once at startup. tinyfab itself cannot prove a human was behind the call; a one-time code per gate may come later as an option.
+**Human actions over MCP.** `task_approve`, `task_reject`, `task_unblock` and `task_create_at` are recorded with `actor: human` and the agent session that relayed them. Agents can only create tasks at the first station (`task_create`); placing a task at a later station is `task_create_at`, a human action, so no agent can skip the first gate. Decision: these tools (and `factory_update`, `learning_accept`, `learning_drop`) must stay on "ask every time" in the agent's permission settings, so each approval is a human click. `tinyfab mcp-config` prints the permission snippet next to the connection snippet, and `tinyfab serve` warns once at startup. tinyfab itself cannot prove a human was behind the call; a one-time code per gate may come later as an option.
 
 ### 6.2 Resources
 
@@ -304,6 +307,7 @@ The `.tinyfab/` folder is readable, diffable and easy to review. Users choose wh
 - `agents` (id, name, roles_json, connected_at, last_seen, client_session: the Claude Code session id, never returned)
 - `events` (id, at, task_id, type, actor, payload_json) : append-only, the source of truth for UI and metrics
 - `factory_versions` (id, at, hash, content, reason)
+- `learnings` (id, station, text, norm: the compare form, state: proposed, accepted or dropped, source: reject or judge, task_id, seen, task_ids_json, created_at, decided_at, decided_by, note). A reject note or a failed judge comment proposes one for the station that did the work (events `learning_proposed`, `learning_seen_again`); only the human actions write `learnings/<station>.md` (`learning_accepted`) or close it (`learning_dropped`). Claims and judge claims at that station get the file in `guides`.
 
 Cost comes in two kinds, kept apart. Reported cost is what an agent sends in `task_submit`. Measured cost is read by tinyfab from the agent's own Claude Code transcript when it opts in (`claude_session_id`), for the window from claim to submit, priced per model from a hand-kept table, and recorded with a `cost_measured` (or `cost_not_measured`) event. A judge check is measured the same way from the reviewer's own session, for the window from `check_claim` to `check_report`, and recorded on the check. The UI labels each.
 
