@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join, resolve } from "node:path";
 
@@ -64,4 +64,52 @@ export async function findServer(root: string): Promise<{ port: number; version:
   const answers = await Promise.all(PORT_RANGE.map(async (port) => ({ port, h: await health(port, 800) })));
   const hit = answers.find((a) => sameRoot(a.h, root));
   return hit ? { port: hit.port, version: hit.h!.version } : null;
+}
+
+/** True when a process with this pid runs (EPERM: it runs, as another user). */
+export function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * Takes a lock file that holds this process's pid (created exclusively). A lock left by a process
+ * that is gone is taken over. Returns null when taken, or the pid of the live holder (0 when the
+ * holder is still writing its pid).
+ */
+export function takeLock(file: string, pid = process.pid): number | null {
+  for (let i = 0; i < 3; i++) {
+    try {
+      writeFileSync(file, String(pid), { flag: "wx" });
+      return null;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    }
+    let holder = NaN;
+    let fresh = false;
+    try {
+      holder = Number(readFileSync(file, "utf8").trim());
+      fresh = Date.now() - statSync(file).mtimeMs < 5_000;
+    } catch {
+      continue; // released in the meantime: try again
+    }
+    if (Number.isInteger(holder) && holder > 0) {
+      if (pidAlive(holder)) return holder;
+    } else if (fresh) return 0;
+    rmSync(file, { force: true });
+  }
+  return 0;
+}
+
+/** Removes a lock file when this process holds it. */
+export function releaseLock(file: string, pid = process.pid): void {
+  try {
+    if (Number(readFileSync(file, "utf8").trim()) === pid) rmSync(file, { force: true });
+  } catch {
+    // already gone
+  }
 }
