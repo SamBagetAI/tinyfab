@@ -70,7 +70,7 @@ describe("tinyfab serve", () => {
     expect(first).toBeGreaterThan(0);
     const s = await startServe(tempProject());
     serving.push(s);
-    expect(s.port).toBeGreaterThan(first);
+    expect(s.port).not.toBe(first); // another test file may free a lower port meanwhile
     expect(PORT_RANGE).toContain(s.port);
   });
 
@@ -155,7 +155,7 @@ describe("tinyfab serve", () => {
     const timers = () => process.getActiveResourcesInfo().filter((r) => r === "Timeout").length;
     const before = timers();
     const s = await startServe(tempProject());
-    expect(s.port).toBeGreaterThan(busy);
+    expect(s.port).not.toBe(busy);
     await s.stop();
     expect(timers()).toBeLessThanOrEqual(before);
   });
