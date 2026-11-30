@@ -307,9 +307,10 @@ Agents often cannot see their own token use, so tinyfab can measure it for Claud
 
 ## The UI
 
-`http://127.0.0.1:4317/`, read-only and live. The tabs are Board, Floor, Metrics and Factory.
+`http://127.0.0.1:4317/`, read-only and live. The tabs are Board, Metrics and Factory.
 
-**Board** (home, `#/`): the line as columns, one per station in factory order, then **Shipped**.
+**Board** (home, `#/`): a slim band of the animated floor on top (described below), so you see
+the line working, then the line as columns, one per station in factory order, then **Shipped**.
 Each column header has the station, its count and its role. A station only you work (a human gate
 with no agent role, like merge-ready in the dev template) is titled **Your desk**, with the station
 under it, and has a yellow tint. Each task is a card in its station's column: its number, its title
@@ -324,9 +325,6 @@ sideways, one column per screen with the edge of the next one showing, snapping 
 board opens on the column with a card that needs you (else the first station with work), and the
 page itself never scrolls sideways.
 Nothing on the board can be dragged or changed.
-
-**Floor** (`#/floor`): the animated factory floor, described below. It shows the same facts as the
-board, as a line of ants and crates.
 
 **Task** (`#/task/N`, opened from a card or a box on the floor) leads with the decision. A task that
 waits for you has a yellow NEEDS YOU tag, the agent's Recommendation as the headline, three short
@@ -352,11 +350,12 @@ adds agents not seen for 24 hours, each with its shipped count and first-try str
 is not shown. `/api/metrics` still has everything else (time per station, checks, failures by root cause,
 cost by task and judge checks), measured and reported kept apart (see [Cost](#cost)).
 
-**Factory** shows how the line is built: one card per station, in order, with its role's ant, its
+**Factory** shows how the line is built: one card per station, in order, every card with the same
+parts. On top, an ant and who works it (the role, "you" on your desk, "done" at Shipped). Then its
 outputs and checks ("by tinyfab" for an output a check writes, like the diff; "command"; the judge's
-role and pass rule; "hidden" for a holdout, never its files) and what happens on a fail ("fails 4
-times: back to plan"). Human steps are **Your desk**, tinted yellow, and the line ends at
-**Shipped**. Under the cards: the factory.yaml version and when it changed, the number of roles,
+role and pass rule; "hidden" for a holdout, never its files). At its foot, where work goes next:
+"passes: test", "fails 4 times: back to plan", "you approve: shipped", "you reject: back to test".
+Human steps are **Your desk**, tinted yellow, and the line ends at **Shipped**. Under the cards: the factory.yaml version and when it changed, the number of roles,
 and what tinyfab never does. The versions open from a closed row.
 
 The UI is React and shadcn/ui, in `web/`, with hash routes (`#/`, `#/metrics`, `#/factory`,

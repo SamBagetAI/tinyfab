@@ -1,4 +1,4 @@
-// The shell of design mock v3: the ant and "tinyfab", Board / Floor / Metrics / Factory, and a small live
+// The shell of design mock v3: the ant and "tinyfab", Board / Metrics / Factory, and a small live
 // marker fed by /api/stream. No footer. Read-only: nothing here changes state.
 import { useEffect, useState } from "react";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -9,14 +9,13 @@ import type { Metrics } from "@/lib/metrics";
 import { hrefOf, type Route, useRoute } from "@/lib/route";
 import { AntMark } from "./AntMark";
 import { FactoryPage } from "./FactoryPage";
-import { FloorPage } from "./FloorPage";
+import { FloorStrip } from "./FloorStrip";
 import { Home, type Factory } from "./Home";
 import { MetricsPage } from "./MetricsPage";
 import { TaskPage } from "./TaskPage";
 
 const NAV: { label: string; href: string; page: Route["page"] }[] = [
   { label: "Board", href: hrefOf.home, page: "home" },
-  { label: "Floor", href: hrefOf.floor, page: "floor" },
   { label: "Metrics", href: hrefOf.metrics, page: "metrics" },
   { label: "Factory", href: hrefOf.factory, page: "factory" },
 ];
@@ -69,16 +68,17 @@ export function App() {
           </span>
         </header>
         <main>
-          {route.page === "floor" ? (
-            <FloorPage board={board} factory={factory} metrics={metrics} error={error} live={live} />
-          ) : route.page === "metrics" ? (
+          {route.page === "metrics" ? (
             <MetricsPage metrics={metrics} />
           ) : route.page === "factory" ? (
             <FactoryPage factory={factory} />
           ) : route.page === "task" ? (
             <TaskPage id={route.id} tick={tick} />
           ) : (
-            <Home board={board} factory={factory} error={error} />
+            <>
+              <FloorStrip board={board} factory={factory} metrics={metrics} error={error} live={live} />
+              <Home board={board} factory={factory} error={error} />
+            </>
           )}
         </main>
       </div>

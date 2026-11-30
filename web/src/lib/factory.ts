@@ -24,13 +24,16 @@ export interface FactoryDescription {
 export interface Card {
   num: string;
   title: string;
-  /** The role whose ant works here; null on your desk and on "Shipped". */
+  /** The role whose ant works here; null on your desk and on "Shipped" (they show an ant too). */
   role: string | null;
   who: string;
   desk: boolean;
   items: { name: string; kind: string }[];
-  /** What happens on a fail, or after the station: "fails 4 times: back to plan", "then your approval". */
-  notes: string[];
+  /**
+   * Where work goes next, the same lines in every card, shown at its foot: "passes: test",
+   * "fails 4 times: back to plan", "you approve: shipped", "you reject: back to build".
+   */
+  rules: string[];
 }
 
 export interface FactoryModel {
@@ -53,11 +56,18 @@ export function failLine(s: FactoryStation): string {
   return tries > 1 ? `fails ${tries} times: ${where}` : `fails: ${where}`;
 }
 
+/** How a station is named in the rules: a station only you work is "your desk". */
+const nameOf = (s: FactoryStation | undefined) => (!s ? "shipped" : s.role ? s.id : "your desk");
+
 export function factoryModel(f: FactoryDescription, now = Date.now()): FactoryModel {
   const cards: Card[] = f.stations.map((s, i) => {
     const num = two(i + 1);
+    const next = nameOf(f.stations[i + 1]);
     if (!s.role) {
-      return { num, title: "Your desk", role: null, who: "you", desk: true, items: [{ name: s.id, kind: "your approval" }], notes: s.description ? [s.description] : [] };
+      // A rejection goes back to the last station an agent worked (the engine's lastWorkedStation).
+      const back = [...f.stations.slice(0, i)].reverse().find((x) => x.role);
+      const rules = [`you approve: ${next}`, back ? `you reject: back to ${back.id}` : "you reject: blocked"];
+      return { num, title: "Your desk", role: null, who: "you", desk: true, items: [{ name: s.id, kind: "your approval" }], rules };
     }
     // An optional output with a check of the same name (the diff) is written by that check, not the agent.
     const byTinyfab = (o: FactoryStation["outputs"][number]) => o.required === false && s.checks.some((c) => c.name === o.name);
@@ -65,10 +75,13 @@ export function factoryModel(f: FactoryDescription, now = Date.now()): FactoryMo
       ...s.outputs.map((o) => ({ name: o.name, kind: byTinyfab(o) ? "by tinyfab" : "output" })),
       ...s.checks.filter((c) => !s.outputs.some((o) => byTinyfab(o) && o.name === c.name)).map((c) => ({ name: c.name, kind: kindOf(c) })),
     ];
-    const notes = [...(s.checks.length ? [failLine(s)] : []), ...(s.gate === "human" ? ["then your approval"] : [])];
-    return { num, title: s.id, role: s.role, who: s.role, desk: false, items, notes };
+    const rules =
+      s.gate === "human"
+        ? [`passes: your approval, then ${next}`, ...(s.checks.length ? [failLine(s)] : []), `you reject: back to ${s.id}`]
+        : [`passes: ${next}`, ...(s.checks.length ? [failLine(s)] : [])];
+    return { num, title: s.id, role: s.role, who: s.role, desk: false, items, rules };
   });
-  cards.push({ num: two(cards.length + 1), title: "Shipped", role: null, who: "done", desk: false, items: [{ name: "ready for a person", kind: "tinyfab stops" }], notes: [] });
+  cards.push({ num: two(cards.length + 1), title: "Shipped", role: null, who: "done", desk: false, items: [{ name: "ready for a person", kind: "tinyfab stops" }], rules: ["a person merges or publishes it"] });
 
   const last = f.versions?.[0];
   const roles = Object.keys(f.roles ?? {}).length;

@@ -1,5 +1,5 @@
-// The Floor tab (#/floor): the animated factory floor on its own page. It shows the same facts as
-// the board on Home, drawn as a line of ants and crates. Read-only.
+// The floor strip: the animated factory floor as a slim band above the board on Home. It shows the
+// same facts as the board, drawn as a line of ants and crates, so you see the line working. Read-only.
 import { useEffect, useMemo, useState } from "react";
 import { Floor } from "@/floor/Floor";
 import { FloorError } from "@/floor/FloorError";
@@ -26,11 +26,11 @@ function useStreamDown(live: Live): boolean {
   return down;
 }
 
-export function FloorPage({ board, factory, metrics, error, live }: { board: Board | null; factory: Factory | null; metrics: unknown; error: string | null; live: Live }) {
+export function FloorStrip({ board, factory, metrics, error, live }: { board: Board | null; factory: Factory | null; metrics: unknown; error: string | null; live: Live }) {
   const floor = useMemo(() => (board && factory ? floorModel(board, doneCountOf(factory) ?? 0, metrics as Metrics | null) : null), [board, factory, metrics]);
   const streamDown = useStreamDown(live);
   return (
-    <section className="floor-wrap" aria-label="Factory floor">
+    <section className="floor-wrap strip" aria-label="Factory floor">
       {error || streamDown ? <FloorError message={error ?? "live updates stopped"} /> : floor ? <Floor model={floor} taskHref={taskHref} /> : null}
     </section>
   );

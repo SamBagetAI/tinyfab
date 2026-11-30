@@ -71,6 +71,8 @@ a { color: inherit; }
 
 /* ---------- floor ---------- */
 .floor-wrap { padding: 24px 24px 8px; }
+/* On Home the floor is a band above the board, full width so its five stations sit over the five columns. */
+.floor-wrap.strip { padding: 8px 24px 0; }
 
 /* ---------- board (Home) ----------
    One column per station, a card per task. On a phone, one column per screen, scrolled sideways. */
@@ -170,7 +172,7 @@ table.data .num { font-family: var(--mono); font-size: 13px; text-align: right; 
 .fx-name { margin: 0; font-weight: 800; font-size: 24px; line-height: 1.2; letter-spacing: -0.01em; }
 .fx-desc { margin: 8px 0 0; color: var(--ink-2); max-width: 720px; }
 .fx-flow { display: flex; margin: 24px 0 0; padding: 0; list-style: none; overflow-x: auto; overscroll-behavior-x: contain; }
-.fx-st { flex: 1 0 200px; min-width: 0; padding: 16px; border: 1px solid var(--edge); background: var(--paper-2); }
+.fx-st { flex: 1 0 200px; min-width: 0; padding: 16px; border: 1px solid var(--edge); background: var(--paper-2); display: flex; flex-direction: column; }
 .fx-st + .fx-st { border-left: 0; }
 .fx-st.desk { background: var(--hat-tint); }
 .fx-st h2 { margin: 0 0 4px; font: 600 11px var(--mono); letter-spacing: 0.14em; text-transform: uppercase; }
@@ -179,7 +181,8 @@ table.data .num { font-family: var(--mono); font-size: 13px; text-align: right; 
 .fx-st ul { margin: 0; padding: 0; list-style: none; }
 .fx-st li { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 4px 0; border-top: 1px solid var(--rule); font-size: 13px; }
 .fx-st li span { font: 400 11px var(--mono); color: var(--ink-3); text-align: right; }
-.fx-st .note { margin: 8px 0 0; font: 400 11px/1.5 var(--mono); color: var(--ink-2); }
+.fx-st .rules { margin-top: auto; padding-top: 16px; }
+.fx-st .rules li { display: block; padding: 4px 0; font: 400 11px/1.5 var(--mono); color: var(--ink-2); }
 .fx-meta { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 24px 0; font: 400 12px var(--mono); color: var(--ink-3); }
 .version { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto auto; gap: 16px; align-items: center; min-height: 40px; padding: 0 8px; border-top: 1px solid var(--rule); font-size: 13px; }
 .version .num { font: 400 12px var(--mono); color: var(--ink-2); }
