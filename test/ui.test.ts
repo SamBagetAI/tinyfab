@@ -1,8 +1,8 @@
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { startServer, type RunningServer } from "../src/http.js";
+import { startServer, webFile, type RunningServer } from "../src/http.js";
 import type { Engine } from "../src/engine/engine.js";
 import { createAt, makeEngine, tempProject } from "./helpers.js";
 
@@ -131,7 +131,7 @@ describe("read-only UI server", () => {
     expect((await fetch(`http://127.0.0.1:${running.port}/ant.svg`, { method: "POST" })).status).toBe(405);
   });
 
-  it("serves the built React UI at / from the files listed at start", async () => {
+  it("serves the built React UI at / from the files on disk", async () => {
     const web = join(tempProject(), "built-ui");
     mkdirSync(join(web, "assets"), { recursive: true });
     writeFileSync(join(web, "index.html"), '<!doctype html><div id="root"></div><script type="module" src="/assets/index-abc.js"></script>');
@@ -152,7 +152,7 @@ describe("read-only UI server", () => {
     expect((await get("/assets/index-abc.css")).headers.get("content-type")).toContain("text/css");
     expect((await get("/assets/font-abc.woff2")).headers.get("content-type")).toBe("font/woff2");
 
-    // Only listed files: no other types, no unknown paths, no traversal, no writes.
+    // Only UI files: no other types, no unknown paths, no traversal, no writes.
     expect((await get("/assets/notes.txt")).status).toBe(404);
     expect((await get("/assets/missing.js")).status).toBe(404);
     expect((await get("/assets/..%2F..%2Fpackage.json")).status).toBe(404);
@@ -171,6 +171,79 @@ describe("read-only UI server", () => {
     const sources = (dir: string): string[] =>
       readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? sources(join(dir, e.name)) : [join(dir, e.name)]));
     for (const file of [...sources("web/src"), "web/index.html"]) expect(readFileSync(file, "utf8"), file).not.toContain("/classic");
+  });
+
+  it("keeps the page working when the UI is rebuilt under a running server", async () => {
+    const web = join(tempProject(), "built-ui");
+    const build = (name: string) => {
+      rmSync(join(web, "assets"), { recursive: true, force: true }); // a build empties the folder first
+      mkdirSync(join(web, "assets"), { recursive: true });
+      writeFileSync(join(web, "assets", `${name}.js`), `console.log("${name}")`);
+      writeFileSync(join(web, "index.html"), `<!doctype html><div id="root"></div><script type="module" src="/assets/${name}.js"></script>`);
+    };
+    build("index-a");
+    running = await startServer(makeEngine(tempProject()), 0, "127.0.0.1", { webDir: web });
+    expect(await (await get("/")).text()).toContain("/assets/index-a.js");
+    expect((await get("/assets/index-a.js")).status).toBe(200);
+
+    build("index-b");
+    const page = await get("/");
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain("/assets/index-b.js");
+    expect((await get("/assets/index-b.js")).status).toBe(200);
+    expect(await (await get("/assets/index-b.js")).text()).toContain("index-b");
+    expect((await get("/assets/index-a.js")).status).toBe(404);
+  });
+
+  it("serves the UI once it is built after the server started", async () => {
+    const web = join(tempProject(), "later-ui");
+    running = await startServer(makeEngine(tempProject()), 0, "127.0.0.1", { webDir: web });
+    const before = await get("/");
+    expect(before.status).toBe(503);
+    expect(await before.text()).not.toContain("restart");
+
+    mkdirSync(join(web, "assets"), { recursive: true });
+    writeFileSync(join(web, "index.html"), '<!doctype html><div id="root"></div><script type="module" src="/assets/late.js"></script>');
+    writeFileSync(join(web, "assets", "late.js"), "console.log(1)");
+    const after = await get("/");
+    expect(after.status).toBe(200);
+    expect(await after.text()).toContain('<div id="root">');
+    expect((await get("/assets/late.js")).status).toBe(200);
+  });
+
+  it("never serves a file outside the UI folder", async () => {
+    const project = tempProject();
+    const web = join(project, "built-ui");
+    mkdirSync(join(web, "assets"), { recursive: true });
+    writeFileSync(join(web, "index.html"), "<!doctype html>");
+    writeFileSync(join(project, "secret.json"), '{"secret": true}');
+    writeFileSync(join(project, "built-ui-other.js"), "outside, next to the folder");
+    running = await startServer(makeEngine(tempProject()), 0, "127.0.0.1", { webDir: web });
+
+    // Raw request paths, sent as written (fetch would clean the dots up before sending).
+    const raw = (path: string) =>
+      new Promise<{ status: number; body: string }>((done, fail) => {
+        const req = request({ host: "127.0.0.1", port: running!.port, path, headers: { host: `127.0.0.1:${running!.port}` } }, (res) => {
+          let body = "";
+          res.on("data", (c) => (body += c));
+          res.on("end", () => done({ status: res.statusCode ?? 0, body }));
+        });
+        req.on("error", fail);
+        req.end();
+      });
+    for (const path of ["/../secret.json", "/assets/../../secret.json", "/%2e%2e/secret.json", "/assets/%2e%2e/%2e%2e/secret.json", "/..%2Fsecret.json", "/../built-ui-other.js"]) {
+      const r = await raw(path);
+      expect(r.body, path).not.toContain("secret");
+      expect(r.body, path).not.toContain("outside");
+    }
+
+    // The lookup itself, without the URL parser in front of it.
+    expect(webFile(web, "/")).toBe(join(web, "index.html"));
+    expect(webFile(web, "/../secret.json")).toBeNull();
+    expect(webFile(web, "/assets/../../secret.json")).toBeNull();
+    expect(webFile(web, "/../built-ui-other.js")).toBeNull();
+    expect(webFile(web, "/index.html")).toBeNull();
+    expect(webFile(web, "/assets")).toBeNull();
   });
 
   it("says how to build the UI when it is missing", async () => {

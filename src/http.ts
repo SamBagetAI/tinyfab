@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { dirname, extname, join, relative, sep } from "node:path";
+import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
@@ -63,8 +63,8 @@ export async function startServer(engine: Engine, port: number, host = "127.0.0.
   const streams = new Set<ServerResponse>();
   const allowedHosts = [`127.0.0.1:${port}`, `localhost:${port}`];
   const graceMs = opts.sessionGraceMs ?? SESSION_GRACE_MS;
-  // The built UI's files, listed once at start: only these exact paths are served.
-  const web = webFiles(opts.webDir ?? WEB_DIR);
+  // The built UI's folder. Each file is looked up on disk per request, so a rebuild needs no restart.
+  const webDir = opts.webDir ?? WEB_DIR;
   // On shutdown, sessions close without releasing work: a restart keeps claims and leases decide.
   let shuttingDown = false;
 
@@ -165,7 +165,7 @@ export async function startServer(engine: Engine, port: number, host = "127.0.0.
       if (path === "/status.txt") return sendText(res, statusText(engine));
       if (path === "/api/stream") return handleStream(req, res);
       if (path.startsWith("/api/")) return handleApi(path, res);
-      const built = web.get(path);
+      const built = webFile(webDir, path);
       if (built) return sendBuilt(res, path, built);
       if (path === "/") return sendMissingUi(res);
       if (path === "/classic") return res.writeHead(301, { location: "/classic/" }).end();
@@ -251,24 +251,35 @@ const TYPES: Record<string, string> = {
   ".json": "application/json",
 };
 
-/** Every file of the built UI by its URL path ("/" for index.html). Empty when the UI is not built. */
-function webFiles(dir: string): Map<string, string> {
-  const files = new Map<string, string>();
-  if (!existsSync(join(dir, "index.html"))) return files;
-  for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
-    if (!entry.isFile() || !(extname(entry.name) in TYPES)) continue;
-    const file = join(entry.parentPath, entry.name);
-    files.set("/" + relative(dir, file).split(sep).join("/"), file);
+/**
+ * The built UI file for a URL path, as it is on disk now ("/" is index.html), or null. Only a file
+ * of a known type that stays inside the UI folder is ever returned. Looked up per request, so the
+ * new files of a rebuild are found at once and the deleted ones are gone.
+ */
+export function webFile(dir: string, path: string): string | null {
+  if (path === "/index.html") return null; // the page is served at "/" only
+  const root = resolve(dir);
+  const file = resolve(root, path === "/" ? "index.html" : "." + path);
+  if (!file.startsWith(root + sep)) return null;
+  if (!(extname(file) in TYPES)) return null;
+  try {
+    return statSync(file).isFile() ? file : null;
+  } catch {
+    return null;
   }
-  files.set("/", join(dir, "index.html"));
-  files.delete("/index.html");
-  return files;
 }
 
 function sendBuilt(res: ServerResponse, path: string, file: string) {
+  let body: Buffer;
+  try {
+    body = readFileSync(file);
+  } catch {
+    // Deleted between the lookup and the read (a build in progress): not there, not a server error.
+    return send(res, 404, { error: "not found" });
+  }
   // Hashed asset names change with their content, so they can be cached for good; the page cannot.
   const cache = path.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache";
-  res.writeHead(200, { "content-type": TYPES[extname(file)], "cache-control": cache, "x-content-type-options": "nosniff" }).end(readFileSync(file));
+  res.writeHead(200, { "content-type": TYPES[extname(file)], "cache-control": cache, "x-content-type-options": "nosniff" }).end(body);
 }
 
 function sendMissingUi(res: ServerResponse) {
@@ -276,7 +287,7 @@ function sendMissingUi(res: ServerResponse) {
     .writeHead(503, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" })
     .end(
       `<!doctype html><meta charset="utf-8"><title>tinyfab</title><body style="font:15px/1.5 system-ui;margin:48px">` +
-        `<p>The tinyfab UI is not built. Run <code>npm run build</code> in the tinyfab folder, then restart <code>tinyfab serve</code>.</p>` +
+        `<p>The tinyfab UI is not built. Run <code>npm run build</code> in the tinyfab folder, then reload this page.</p>` +
         `<p>The classic UI is at <a href="/classic/">/classic/</a>.</p></body>`,
     );
 }

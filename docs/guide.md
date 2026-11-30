@@ -48,7 +48,9 @@ you add a check before it, it is still found (a `check_moved` event). If you rem
 the waiting check is skipped (`check_skipped`), never blocking the checks after it, and the task goes
 back to its station with a note to submit again, without using a retry. A reload picks up
 `factory.yaml`, not new tinyfab code: after upgrading tinyfab, run `npm run build` and restart
-`tinyfab serve`.
+`tinyfab serve`. A new UI build alone needs no restart: the server looks up each UI file on disk
+when it is asked for, so reloading the page picks up the new build (only files inside the UI folder
+are ever served).
 
 ```yaml
 version: 1
@@ -424,7 +426,7 @@ name, so an agent that reconnects keeps its record:
 
 ```bash
 npm install          # also builds dist/ (the server, then the UI into dist/ui)
-npm run build        # the same, after a change; restart `tinyfab serve` to pick up a new UI build
+npm run build        # the same, after a change; a new UI build shows on reload, server code needs a restart
 npm run dev:ui       # the UI with live reload, reading /api from a tinyfab on 4317 (TINYFAB_URL)
 npm test             # the whole suite, a few seconds, no network, no model
 npm run typecheck
