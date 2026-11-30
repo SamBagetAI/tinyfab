@@ -37,6 +37,20 @@ describe("templates", () => {
     expect(f.stations.at(-1)!.gate).toBe("human"); // every line ends with you
   });
 
+  it.each(folders)("%s: a rubric only names outputs its station declares", (name) => {
+    const f = loadFactory(join(TEMPLATES, name));
+    for (const st of f.stations) {
+      const outputs = new Set(st.outputs.map((o) => o.name));
+      for (const c of st.checks) {
+        if (c.type !== "judge") continue;
+        const rubric = readFileSync(join(TEMPLATES, name, c.rubric), "utf8");
+        for (const m of rubric.matchAll(/`([a-z0-9_-]+)` outputs?\b/gi)) expect(outputs.has(m[1]!), `${name} ${c.rubric} names "${m[1]}", not an output of ${st.id}`).toBe(true);
+        // A rubric that judges against sources needs a sources output at its station.
+        if (/\bthe `?sources`?\b/i.test(rubric)) expect(outputs.has("sources"), `${name} ${c.rubric} relies on sources`).toBe(true);
+      }
+    }
+  });
+
   it("lists all nine with their steps, a person's step as you", () => {
     const list = listTemplates(TEMPLATES);
     expect(list.map((t) => t.name)).toEqual(["article", "blank", "bug-triage", "content", "dev", "linkedin-research", "newsletter", "research-brief", "sales-email"]);
