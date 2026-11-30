@@ -1,0 +1,10 @@
+{
+  "name": "tinyfab",
+  "version": "0.5.0",
+  "description": "Describe your work in your own words, agree on a line of steps, checks and approvals, and get a working local factory and board. Nothing leaves your machine.",
+  "author": { "name": "SamBagetAI" },
+  "homepage": "https://github.com/SamBagetAI/tinyfab",
+  "repository": "https://github.com/SamBagetAI/tinyfab",
+  "license": "MIT",
+  "keywords": ["tinyfab", "mcp", "agents", "workflow", "factory"]
+}

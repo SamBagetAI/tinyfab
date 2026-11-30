@@ -1,6 +1,6 @@
 {
   "name": "tinyfab",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Run your own factory: define the work, plug in your agents over MCP, approve at the gates, watch status, traces and costs.",
   "license": "MIT",
   "type": "module",

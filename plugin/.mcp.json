@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "tinyfab": {
+      "command": "npx",
+      "args": ["-y", "github:SamBagetAI/tinyfab#v0.5.0", "connect", "--dir", "${CLAUDE_PROJECT_DIR}"]
+    }
+  }
+}
