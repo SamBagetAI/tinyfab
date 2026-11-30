@@ -10,7 +10,12 @@ if [ "${2:-}" = "--max-chars" ]; then max="${3:?--max-chars needs a number}"; fi
 case "$max" in "" | *[!0-9]* ) echo "--max-chars must be a number, got \"$max\"."; exit 2 ;; esac
 
 file="${TINYFAB_OUTPUT_BRANCH:?no branch output}"
-out="${TINYFAB_OUTPUT_DIFF:?this station has no diff output}"
+if [ -z "${TINYFAB_OUTPUT_DIFF:-}" ]; then
+  echo "No path for the diff output. Give this station an optional output: { name: diff, kind: diff, required: false }."
+  echo "If it already has one, the tinyfab server is probably older than this factory: run npm run build and restart tinyfab serve."
+  exit 2
+fi
+out="$TINYFAB_OUTPUT_DIFF"
 branch=$(tr -d '[:space:]' < "$file")
 case "$branch" in
   "" ) echo "The branch output is empty."; exit 2 ;;
