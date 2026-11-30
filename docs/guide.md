@@ -25,6 +25,9 @@ tinyfab serve                              # MCP at http://127.0.0.1:4317/mcp, U
 All commands take `--dir <folder>`. Everything tinyfab keeps lives in that folder: the database in
 `.tinyfab/tinyfab.db` and every output as a plain file in `.tinyfab/tasks/<task>/<station>/<n>/`.
 
+Running it on an always-on home server or VM next to your agents, and looking at the board from a
+laptop or phone through an SSH tunnel: see [home-server.md](home-server.md).
+
 ## Templates
 
 - **content**: brief (you) → draft (writer; length script, claims judge, voice judge) → approve
