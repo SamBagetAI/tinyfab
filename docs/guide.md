@@ -4,6 +4,127 @@ Everything the [README](../README.md) leaves out: the factory file, checks, gate
 the MCP tools, the UI, and how to work on the code. The design and its reasons are in
 [spec.md](spec.md).
 
+## Install the plugin
+
+The shortest way in, with no terminal: tinyfab as a Claude Code plugin. In Claude Code, opened in
+the folder where the work lives:
+
+```text
+/plugin marketplace add SamBagetAI/tinyfab
+/plugin install tinyfab@tinyfab
+```
+
+Then describe the work, for example "set up a tinyfab for my LinkedIn posts" (or run
+`/tinyfab:design`). The plugin brings:
+
+- **The tinyfab MCP server**, through `tinyfab connect` (run with `npx` from a pinned release of
+  this repo, so the first start downloads and builds it, which takes a minute). It starts the local
+  server for the project folder, or reuses the one that runs, so every session of the folder shares
+  one server, one queue and one board. The tools are named `mcp__plugin_tinyfab_tinyfab__<tool>`.
+- **Three skills**: `design` (below), `board` (the board link and what waits for you) and `agents`
+  (a ready prompt per role, to paste into a new session each; the plugin never starts agents).
+
+A plugin cannot set permission rules, and this one allows no tinyfab tool. The design skill adds
+the human tools to `permissions.ask` in the project's `.claude/settings.json`, so each approval is
+your click. `tinyfab mcp-config claude` prints the same rules.
+
+## Design your factory from Claude
+
+The `design` skill starts from your words, not from a template. In order:
+
+1. **Listen.** You describe the work and its steps as you would to a colleague.
+2. **Ask only where it is vague**: at most about five questions, one at a time, each with a
+   suggested answer: what "done" means, where you want to decide, what makes the work good or
+   bad, who reads or uses it, what must never happen.
+3. **Propose the line in plain words**: one line per step, with who does it, what it hands over,
+   what is checked (scripts first, then a reviewer agent with a rubric, never the one who did the
+   work), what happens on a fail, and where you decide. Then "done means".
+4. **Adjust** until you say it is right. Nothing is written before that.
+5. **Build** from the agreed line: `factory.yaml`, station guides, guides, rubrics, check scripts,
+   the `.gitignore` entry and the ask rules. Each file write is your approval in Claude Code.
+6. **Check**: `factory_check` (below) must say ok, and each script check runs once on a sample.
+   Then the board link, and an offer to file your first idea with `task_create`.
+
+To change a factory that runs, the skill drafts the new content, checks it with `factory_check`
+and calls `factory_update` only when you ask: a human tool, so you approve it and the change is
+recorded as yours. It never edits a running `factory.yaml` on disk.
+
+### Example: Maya's bakery posts
+
+Maya runs a small bakery and says: "I want two LinkedIn posts a week about the bakery. I jot ideas
+in my phone. Posts should sound like me, no made-up numbers, not too long, and nothing goes out
+before I say yes. Sometimes a photo idea would help."
+
+Claude asks, one at a time: who reads them (local customers, other owners, suppliers)? Paste two
+posts you liked. Anything off limits (prices, staff names)? Hashtags and emoji? A photo idea
+always, or only when asked? Then it proposes:
+
+1. **Idea** (you): you write the idea in a line or two and approve it to start.
+2. **Draft** (writer agent): writes the post and, if asked, a photo idea. Checked: under 1300
+   characters and at most 3 hashtags (scripts), then no numbers or claims without a source, and
+   sounds like you (a reviewer agent, never the writer). On a fail it rewrites with the feedback,
+   up to 2 times, then stops for you.
+3. **Final read** (you): approve and it is ready to post; reject sends it back with your note.
+
+Done means: ready for you to post. tinyfab never posts.
+
+Once Maya agrees, Claude writes, from scratch: `factory.yaml` (stations `idea`, `draft`,
+`final-read`; roles `writer` and `reviewer`; an optional `photo_idea` output), `guides/voice.md`
+(from her two posts), `guides/audience.md`, `stations/draft.md`, `rubrics/claims.md`,
+`rubrics/voice.md`, `checks/length.mjs` and `checks/hashtags.mjs`. The `factory.yaml`:
+
+```yaml
+version: 1
+name: bakery-posts
+description: Two LinkedIn posts a week about the bakery, ready for Maya to post.
+guides:
+  - path: guides/voice.md
+  - path: guides/audience.md
+roles:
+  writer: { description: Drafts the post and, when asked, a photo idea }
+  reviewer: { description: Grades drafts on claims and voice; never grades its own work }
+stations:
+  - id: idea
+    description: You write the idea in a line or two and approve it to start.
+    gate: human
+  - id: draft
+    role: writer
+    instructions: stations/draft.md
+    outputs:
+      - { name: text, kind: text }
+      - { name: photo_idea, kind: text, required: false }
+    checks:
+      - { type: command, name: length, run: node checks/length.mjs --max 1300 }
+      - { type: command, name: hashtags, run: node checks/hashtags.mjs --max 3 }
+      - { type: judge, name: claims, role: reviewer, rubric: rubrics/claims.md }
+      - { type: judge, name: voice, role: reviewer, rubric: rubrics/voice.md }
+    on_fail: { retry: 2, then: block }
+  - id: final-read
+    description: You read it. Approve = ready to post. Reject = back to drafting with your note.
+    gate: human
+    next: done
+```
+
+`factory_check` says ok, the next tinyfab call starts the server, and the board opens on
+`http://127.0.0.1:4317/`. Maya then opens a writer session and a reviewer session with the prompts
+from the agents skill.
+
+### How the plugin reaches the server
+
+`tinyfab connect --dir <folder>` is an MCP server on stdio for one Claude session, and an MCP
+client of the folder's local server. It reads `.tinyfab/server.json` (port, pid, version, root,
+written by `serve`) and asks `/health`, which names the folder the server runs for. If no server
+answers for this folder, one connect takes `.tinyfab/server.lock` and starts
+`tinyfab serve --idle 30` in the background (its output goes to `.tinyfab/server.log`); the others
+wait for it. Each Claude session gets its own MCP session on the server, so leases, judge
+independence and freeing work when a session ends work as with a direct connection: when Claude
+closes the session, connect ends it at once and the work it held goes back to the queue.
+
+Before `factory.yaml` exists, connect serves `factory_check` only. When a valid `factory.yaml`
+appears, it starts relaying and tells Claude the tools changed (if they do not show, run `/mcp` and
+reconnect tinyfab). When the plugin's version differs from the running server's, it still relays
+and says so in its instructions; stop that server and the next session starts the new one.
+
 ## On your machine
 
 Needs Node 22.13 or later (tinyfab uses Node's built-in SQLite).
@@ -17,7 +138,8 @@ tinyfab serve                              # MCP at http://127.0.0.1:4317/mcp, U
 | Command | What it does |
 |---|---|
 | `tinyfab init [--template content\|dev\|blank]` | Writes the starter files; never overwrites one that exists. |
-| `tinyfab serve [--port 4317]` | Runs the MCP server and the UI, for this machine only. |
+| `tinyfab serve [--port <n>] [--idle <minutes>]` | Runs the MCP server and the UI, for this machine only, on port 4317 or, when it is busy, the next free one up to 4336 (`--port` forces one). Writes `.tinyfab/server.json` so `connect` can find it. With `--idle`, stops after that many minutes with no MCP session, no open board and no check running. |
+| `tinyfab connect` | MCP on stdio for one agent session: starts or reuses the server of the folder (see the plugin, above). |
 | `tinyfab validate` | Checks `factory.yaml` and says what is wrong in plain words. |
 | `tinyfab status` | Prints the board. Reads only: safe next to a running server, and waits up to 2 seconds if the server is busy writing. It never changes the database file. With no server running it also creates no files on Node 22.15 or later (on Node 22.13 and 22.14, SQLite may leave an empty `tinyfab.db-wal`); with one running, SQLite may update its shared-memory file (`tinyfab.db-shm`), which is normal. |
 | `tinyfab mcp-config [claude\|codex\|gemini]` | Prints how to connect an agent and keep human actions on "ask". |
@@ -209,6 +331,7 @@ Agents start with `agent_register` (a name and the roles it works; Claude Code s
 | Tool | For |
 |---|---|
 | `agent_register`, `factory_describe` | joining and reading the factory |
+| `factory_check` | checking a draft `factory.yaml` without writing anything: `ok` or every problem with a one-line fix, and the line in plain words |
 | `task_create`, `task_list`, `task_get`, `trace_get`, `task_cancel` (after `agent_register`) | tasks |
 | `task_claim`, `task_heartbeat`, `task_title`, `task_release`, `task_submit` | doing the work at a station (`task_claim` can wait for work, see below) |
 | `check_claim`, `check_report` | judging someone else's work (`check_claim` can wait too) |

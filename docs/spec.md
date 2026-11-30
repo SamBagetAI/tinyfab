@@ -255,6 +255,7 @@ One local server process serves MCP (Streamable HTTP on `127.0.0.1`) and the UI.
 |---|---|---|
 | `agent_register(name, roles[], claude_session_id?)` | agent | Opens a session; returns an agent id used in every later call. Claude Code sessions may pass their own session id so tinyfab measures their cost |
 | `factory_describe()` | any | Stations, roles, checks (holdout details hidden), current counts |
+| `factory_check(content)` | any | Checks a draft `factory.yaml` with the real rules (files looked up in the project folder) and writes nothing. Returns `ok`, every problem with a plain one-line fix, and a plain-words summary of the line. Not a human tool: it changes nothing |
 | `factory_update(patch, reason)` | any | Proposes an edit to `factory.yaml`; validated, written, logged as an event |
 | `task_create(brief, station?, priority?, found_in?, title?)` | any | Adds a task at the first station; any other `station` is refused, so every new task meets the first gate. `found_in` links work found while doing another task. `title` is a short plain title (one line, max 80 chars) |
 | `task_create_at(brief, station, note?, priority?, title?)` | human via agent | Adds a task at any station, past earlier gates |
@@ -327,10 +328,21 @@ Light only. Every page works at 375 px.
 
 ```
 npx tinyfab init [--template content|dev|blank]   # writes factory.yaml + guides + rubrics
-npx tinyfab serve [--port 4317]                    # MCP server + UI
+npx tinyfab serve [--port <n>] [--idle <min>]      # MCP server + UI; 4317 or the next free port to 4336; writes .tinyfab/server.json
+npx tinyfab connect [--dir <folder>]               # MCP on stdio; starts or reuses the folder's server (used by the Claude Code plugin)
 npx tinyfab validate                               # checks factory.yaml
 npx tinyfab mcp-config [claude|codex|gemini]       # prints the snippet to connect an agent
 ```
+
+### 9.1 The Claude Code plugin
+
+`plugin/` (listed by `.claude-plugin/marketplace.json` at the repo root) holds a manifest, an
+`.mcp.json` that runs `npx -y github:SamBagetAI/tinyfab#v<version> connect --dir ${CLAUDE_PROJECT_DIR}`,
+and three skills: `design` (designs a factory from the person's own description and builds it only
+after they agree), `board` and `agents`. Decisions: the design flow never starts from a template;
+the plugin allows no tool (plugins cannot set permission rules, and the human tools stay on ask);
+`connect` never writes the factory; the server it starts listens on 127.0.0.1 only and stops after
+30 idle minutes. A release is a tag `v<version>` matching `package.json`, which the plugin pins.
 
 ## 10. Milestones
 
