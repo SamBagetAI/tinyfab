@@ -78,6 +78,26 @@ describe("the Claude Code plugin", () => {
     expect(text).toMatch(/never put a tinyfab tool under `allow`/);
   });
 
+  it("the design skill checks the draft and reads the summary before it writes factory.yaml", () => {
+    const text = readFileSync(join(PLUGIN, "skills/design/SKILL.md"), "utf8");
+    expect(text).toContain("Do not write `factory.yaml` yet");
+    const check = text.indexOf("Call `factory_check` with the full draft");
+    const write = text.indexOf("Write `factory.yaml` only when the check is `ok` and they say go");
+    expect(check).toBeGreaterThan(-1);
+    expect(write).toBeGreaterThan(check);
+    // Nothing claims a file write is the person's approval: in accept-edits mode it is not.
+    expect(text).not.toMatch(/each write is the person's approval/i);
+  });
+
+  it("says the install works from the first tagged release, and what to do until then", () => {
+    for (const f of ["README.md", "plugin/README.md", "docs/guide.md"]) {
+      const text = readFileSync(join(REPO, f), "utf8");
+      expect(text, f).toMatch(/first tagged release/);
+      expect(text, f).toMatch(/by hand/);
+    }
+    expect(readFileSync(join(REPO, "docs/guide.md"), "utf8")).toMatch(/### Releases[\s\S]*tag the merge commit `v<version>`/);
+  });
+
   it("is written without an em-dash", () => {
     for (const f of [...files(PLUGIN), join(REPO, ".claude-plugin/marketplace.json")]) expect(readFileSync(f, "utf8"), f).not.toContain("—");
   });

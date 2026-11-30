@@ -6,8 +6,13 @@ the MCP tools, the UI, and how to work on the code. The design and its reasons a
 
 ## Install the plugin
 
-The shortest way in, with no terminal: tinyfab as a Claude Code plugin. In Claude Code, opened in
-the folder where the work lives:
+The shortest way in, with no terminal: tinyfab as a Claude Code plugin. It works from tinyfab
+0.5.0, the first tagged release: the plugin runs the release it pins (`v0.5.0`) with `npx`, so
+until that tag exists its server cannot start (npx reports it cannot find the version). Until
+then, install tinyfab by hand ([On your machine](#on-your-machine)) and connect it with
+`tinyfab mcp-config claude`. To try the plugin from a branch, see [Releases](#releases).
+
+In Claude Code, opened in the folder where the work lives:
 
 ```text
 /plugin marketplace add SamBagetAI/tinyfab
@@ -40,10 +45,12 @@ The `design` skill starts from your words, not from a template. In order:
    what is checked (scripts first, then a reviewer agent with a rubric, never the one who did the
    work), what happens on a fail, and where you decide. Then "done means".
 4. **Adjust** until you say it is right. Nothing is written before that.
-5. **Build** from the agreed line: `factory.yaml`, station guides, guides, rubrics, check scripts,
-   the `.gitignore` entry and the ask rules. Each file write is your approval in Claude Code.
-6. **Check**: `factory_check` (below) must say ok, and each script check runs once on a sample.
-   Then the board link, and an offer to file your first idea with `task_create`.
+5. **Build** from the agreed line: station guides, guides, rubrics, check scripts, the
+   `.gitignore` entry and the ask rules. `factory.yaml` stays a draft for now.
+6. **Check, then write `factory.yaml`**: `factory_check` must say ok on the draft, each script check
+   runs once on a sample, and Claude reads you the summary. Only then, on your go, it writes
+   `factory.yaml` (which starts the server), gives the board link and offers to file your first
+   idea with `task_create`.
 
 To change a factory that runs, the skill drafts the new content, checks it with `factory_check`
 and calls `factory_update` only when you ask: a human tool, so you approve it and the change is
@@ -68,10 +75,11 @@ always, or only when asked? Then it proposes:
 
 Done means: ready for you to post. tinyfab never posts.
 
-Once Maya agrees, Claude writes, from scratch: `factory.yaml` (stations `idea`, `draft`,
-`final-read`; roles `writer` and `reviewer`; an optional `photo_idea` output), `guides/voice.md`
-(from her two posts), `guides/audience.md`, `stations/draft.md`, `rubrics/claims.md`,
-`rubrics/voice.md`, `checks/length.mjs` and `checks/hashtags.mjs`. The `factory.yaml`:
+Once Maya agrees, Claude writes, from scratch: `guides/voice.md` (from her two posts),
+`guides/audience.md`, `stations/draft.md`, `rubrics/claims.md`, `rubrics/voice.md`,
+`checks/length.mjs` and `checks/hashtags.mjs`. Then it drafts `factory.yaml` (stations `idea`,
+`draft`, `final-read`; roles `writer` and `reviewer`; an optional `photo_idea` output) and checks
+it with `factory_check`:
 
 ```yaml
 version: 1
@@ -105,7 +113,8 @@ stations:
     next: done
 ```
 
-`factory_check` says ok, the next tinyfab call starts the server, and the board opens on
+`factory_check` says ok, Claude reads Maya the summary, and on her go writes `factory.yaml`. That
+starts the server, and the board opens on
 `http://127.0.0.1:4317/`. Maya then opens a writer session and a reviewer session with the prompts
 from the agents skill.
 
@@ -659,3 +668,19 @@ npm run record       # re-records docs/tour.gif and docs/social-preview.png (nee
 ```
 
 Where the code lives is in [AGENTS.md](../AGENTS.md).
+
+### Releases
+
+The plugin pins a release: `plugin/.mcp.json` runs `npx -y github:SamBagetAI/tinyfab#v<version>`.
+A release, done by a person (tinyfab never tags or pushes):
+
+1. Bump the version in `package.json` (and `package-lock.json`), `VERSION` in
+   `src/mcp/server.ts`, `plugin/.claude-plugin/plugin.json` and the ref in `plugin/.mcp.json` and
+   the design skill, together. `test/plugin.test.ts` fails if they differ.
+2. Merge, then tag the merge commit `v<version>` and push the tag. The plugin install works only
+   once that tag exists.
+
+To try the plugin before a release, from a branch: copy `.claude-plugin/` and `plugin/` to a
+scratch folder, change the ref in the copy's `plugin/.mcp.json` to `#<branch>`, then in a test
+project run `claude plugin marketplace add <copy> --scope project` and
+`claude plugin install tinyfab@tinyfab --scope project`.

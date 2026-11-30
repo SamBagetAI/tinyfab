@@ -12,7 +12,10 @@ and it stops by itself after 30 minutes with no session, no open board and no ch
 1. If there is no `factory.yaml` in the project folder yet, there is no board: offer the design
    skill instead.
 2. Make sure the server runs: call `factory_describe` (any tinyfab tool starts it).
-3. Read the port from `.tinyfab/server.json` (`port`). The board is `http://127.0.0.1:<port>/`.
+3. Read the port from `.tinyfab/server.json` (`port`) and confirm it with
+   `curl -s http://127.0.0.1:<port>/health`: its `root` must be this project folder. If it does not
+   answer (the server may be restarting), call `factory_describe` again and read the file again.
+   The board is `http://127.0.0.1:<port>/`.
    Give the person that link. Open it in their browser only if they ask (`open <url>` on macOS,
    `xdg-open <url>` on Linux).
 4. For the status in text, fetch `http://127.0.0.1:<port>/status.txt` with Bash

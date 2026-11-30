@@ -12,10 +12,13 @@ then build it from what they said. There is no template to pick: you build from 
 
 ## Before you start
 
-- The tinyfab tools come from this plugin's MCP server (`mcp__plugin_tinyfab_tinyfab__*`). The first
-  start downloads and builds tinyfab, which can take a minute: if the tools are missing, run
-  `npx -y github:SamBagetAI/tinyfab#v0.5.0 --version` once with Bash to warm it, then ask the person to
-  run `/mcp` and reconnect tinyfab.
+- The tinyfab tools come from this plugin's MCP server (`mcp__plugin_tinyfab_tinyfab__*`), which
+  runs the tinyfab release the plugin pins. The first start downloads and builds it, which can take
+  a minute. If the tools are missing, run
+  `npx -y github:SamBagetAI/tinyfab#v0.5.0 --version` once with Bash to warm it. If npx cannot
+  find that version, it is not released yet: tell the person the plugin works from the first
+  tagged release, and until then tinyfab can be installed by hand (the README's "Try it").
+  Otherwise ask the person to run `/mcp` and reconnect tinyfab.
 - If `factory.yaml` already exists in the project folder, the factory is running. Do not edit it on
   disk. To change it, draft the new content, check it with `factory_check`, show the person the
   plain summary, and only when they ask for the change call `factory_update` (a human tool: they
@@ -57,11 +60,10 @@ End with "Done means: ...". Keep it short enough to read in one go.
 
 Change the line as they ask. Nothing is written before they agree.
 
-## 5. Build from the agreed line
+## 5. Build from the agreed line, factory.yaml last
 
-Write these files in the project folder (each write is the person's approval in Claude Code):
+Write the supporting files in the project folder first:
 
-- `factory.yaml`: the line (reference below).
 - Station guides, for example `stations/draft.md`: what the agent at that step does, step by
   step, which outputs to send, and "do not publish or send anything".
 - Guides every agent reads, listed under `guides:`: for content, `guides/voice.md` (from their
@@ -78,20 +80,23 @@ Write these files in the project folder (each write is the person's approval in 
   `mcp__plugin_tinyfab_tinyfab__factory_update`, `mcp__plugin_tinyfab_tinyfab__learning_accept`,
   `mcp__plugin_tinyfab_tinyfab__learning_drop`.
 
-Write `factory.yaml` last, after the guides, rubrics and scripts it points to.
+Do not write `factory.yaml` yet: as soon as a valid one is on disk, tinyfab starts the server for
+this folder. Keep it as a draft in the conversation until step 6 says it is clean.
 
-## 6. Check, then start
+## 6. Check the draft, then write factory.yaml
 
-1. Call `factory_check` with the full draft. Fix every problem it lists (each comes with a fix),
-   and check again until it says `ok`. Read its summary back to the person: it should match the
-   line they agreed on.
+1. Call `factory_check` with the full draft content (it finds the guides, rubrics and scripts you
+   just wrote). Fix every problem it lists (each comes with a fix), and check again until it says
+   `ok`.
 2. Run each script check once with Bash on a sample output, so it is known to work, for example
    `printf 'A short sample post' > /tmp/sample.txt && TINYFAB_OUTPUT_TEXT=/tmp/sample.txt node checks/length.mjs`.
-3. Once `factory.yaml` is written, the other tinyfab tools appear (if not, ask the person to run
+3. Read the `factory_check` summary back to the person. It should match the line they agreed on.
+   Write `factory.yaml` only when the check is `ok` and they say go.
+4. Once `factory.yaml` is written, the other tinyfab tools appear (if not, ask the person to run
    `/mcp` and reconnect tinyfab). The server starts by itself for this folder.
-4. Give the board link (see the board skill) and offer to file their first idea with `task_create`
+5. Give the board link (see the board skill) and offer to file their first idea with `task_create`
    (it starts at the first step and waits for them like any other).
-5. Point to the agents skill for running the agents, each in its own session. You never start them.
+6. Point to the agents skill for running the agents, each in its own session. You never start them.
 
 ## factory.yaml reference
 
@@ -167,10 +172,11 @@ Proposed line:
 3. Final read (you): approve and it is ready to post; reject sends it back with your note.
 Done means: ready for you to post. tinyfab never posts.
 
-Built from that line: `factory.yaml` (stations idea, draft, final-read; roles writer and reviewer;
-an optional `photo_idea` output), `guides/voice.md` (from her two posts), `guides/audience.md`,
+Built from that line: `guides/voice.md` (from her two posts), `guides/audience.md`,
 `stations/draft.md`, `rubrics/claims.md`, `rubrics/voice.md`, `checks/length.mjs` and
-`checks/hashtags.mjs`. `factory_check` says ok before the board opens.
+`checks/hashtags.mjs` first; then `factory_check` on the draft (stations idea, draft, final-read;
+roles writer and reviewer; an optional `photo_idea` output) until ok; then, once Maya has read the
+summary and says go, `factory.yaml`.
 
 ## Never
 

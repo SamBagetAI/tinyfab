@@ -1,5 +1,9 @@
 # tinyfab plugin for Claude Code
 
+Works from tinyfab 0.5.0, the first tagged release (`v0.5.0`): the plugin runs that release with
+`npx`, so until the tag exists its server cannot start. Until then, install tinyfab by hand (see
+the main README, "Try it").
+
 Install, in Claude Code:
 
 ```text
