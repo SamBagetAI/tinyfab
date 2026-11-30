@@ -60,6 +60,29 @@ describe("web task model", () => {
     expect(m.command).toBe("approve task 21");
   });
 
+  it("Impact comes first: three rows when labelled, one row as text, nothing on an old card", () => {
+    const impact = { for_you: "Stale checks no longer freeze reviews.", code: "One engine function.", other: "none" };
+    const labelled = view({}, { gate: { ...view().gate, card: { station: "plan", by: "planner-a", sections: { ...CARD, Impact: "- For you: ...\n- Code: ...\n- Other: none" }, impact, work: [] } } });
+    expect(taskModel(labelled).facts.map((f) => f.k)).toEqual(["For you", "Code", "Other", "What changes", "Risk", "Checks"]);
+    expect(taskModel(labelled).facts[0]!.v).toBe("Stale checks no longer freeze reviews.");
+
+    const free = view({}, { gate: { ...view().gate, card: { station: "plan", by: "planner-a", sections: { ...CARD, Impact: "Everyone sees fewer frozen reviews." }, impact: null, work: [] } } });
+    expect(taskModel(free).facts.slice(0, 2)).toEqual([
+      { k: "Impact", v: "Everyone sees fewer frozen reviews." },
+      { k: "What changes", v: CARD["What changes"] },
+    ]);
+
+    // An old card (no Impact): no Impact row and no "not written" warning for it.
+    const old = taskModel(view());
+    expect(old.facts.map((f) => f.k)).toEqual(["What changes", "Risk", "Checks"]);
+    expect(old.facts.some((f) => f.v === "Not written by the agent.")).toBe(false);
+
+    // On the page Impact comes before What changes and is not repeated in the decision card part.
+    const out = html(labelled);
+    expect(out.indexOf("For you")).toBeLessThan(out.indexOf("What changes"));
+    expect(out.match(/Stale checks no longer freeze reviews\./g)).toHaveLength(1);
+  });
+
   it("a task at a gate without a card (a human gate before any agent) shows the brief to approve", () => {
     const v = view();
     v.gate.card = null;

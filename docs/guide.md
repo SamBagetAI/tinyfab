@@ -120,11 +120,20 @@ A station with `decision_card: true` must hand in a short card with its work, or
 refused:
 
 ```markdown
+## Impact
+- For you: what a person using the product sees or does differently
+- Code: which parts of the code change, and how big
+- Other: docs, data, other agents, risk to running work ("none" is fine)
 ## What changes
 ## Your conditions      each note you left, met or not met, with the proof
 ## Risk
 ## Recommendation
 ```
+
+Impact comes first and is three one-line answers. A card without it is refused once, with the
+format, and the agent retries. Cards stored before Impact existed are never checked again: they
+still show, just without Impact. The station instructions in every template ask plans and test
+reports to open with a plain title line and the same three Impact lines.
 
 At the gate, the UI and `task_get` show the card first, with the short outputs (the post itself),
 the check results and the size of the change measured by tinyfab, and fold the rest away. Notes you
@@ -290,7 +299,9 @@ waits for you has a yellow NEEDS YOU tag, the agent's Recommendation as the head
 rows (What changes, Risk, Checks) and one command to say to your agent, `approve task N` (or
 `unblock task N` for a blocked task), with a COPY button. The page never approves anything itself:
 COPY only puts the command on your clipboard, and you approve, reject or unblock through your agent.
-When the card carries the work itself (a post, a verdict), it sits under the three rows. Checks read
+When the card has Impact, three more rows come first: For you, Code and Other (or one Impact row
+with the agent's text when the lines are not labelled); an older card without Impact shows none and
+no warning. When the card carries the work itself (a post, a verdict), it sits under the rows. Checks read
 in one line: "All passed", "2 of 3 passed · ci running", "review failed (score 3)" or "lint
 skipped" (a skipped check is never counted as passed). Any other task shows its title, its station,
 its state in words and its checks, with no tag and no command. Everything else sits behind one closed

@@ -2,7 +2,7 @@
 
 > MIT licensed. Published on npm as `tinyfab` (name free on npm; the `tinyfab` GitHub account is taken, so the repo lives under our own org). An open-source, local-first tool to run your own factory: you define the work, the stations and the checks; your own agents plug in over MCP; a read-only UI shows status, traces and costs.
 
-Status: 0.1 to 0.4 implemented (2026-11-29); `human` checks and team mode are not built yet. factory_update is a human action (kept on ask), since it can change gates. Added after the first dogfood run: a separate `test` station in the dev template, human approval notes passed to the next agents, and decision cards at human gates (`decision_card: true`).
+Status: 0.1 to 0.4 implemented (2026-11-29); `human` checks and team mode are not built yet. factory_update is a human action (kept on ask), since it can change gates. Added after the first dogfood run: a separate `test` station in the dev template, human approval notes passed to the next agents, and decision cards at human gates (`decision_card: true`). A card has five sections: Impact (three one-line answers: For you, Code, Other), What changes, Your conditions, Risk, Recommendation. Submit requires all five on new cards; stored cards are only parsed, so old cards without Impact still show. `gateView` returns `card.impact` (`for_you`, `code`, `other`) when the three lines are labelled, else null.
 
 ---
 

@@ -5,7 +5,10 @@ Turn the brief (an issue) into a plan small enough to build and review in one go
 1. Read the brief and the guides. Read only the code you need to understand the change.
    If the task has no title, or an unclear one, set a short plain title with `task_title`: about 8
    plain words a person using the product understands, no jargon, no task numbers.
-2. Output `plan` with:
+2. Output `plan`, starting with a plain title line, then:
+   - Impact: three one-line answers. For you: what a person using the product sees or does
+     differently. Code: which parts of the code change, and how big. Other: docs, data, other agents,
+     risk to running work ("none" is fine).
    - Goal: one sentence on what changes for the user.
    - Files: the files you expect to touch, and why.
    - Steps: short, ordered.
@@ -14,6 +17,7 @@ Turn the brief (an issue) into a plan small enough to build and review in one go
 3. If the issue is too big for one small branch, say so and propose how to split it.
 
 Also output `decision`: the short card the human reads to approve the plan (format in the claim).
+It opens with the same three Impact lines.
 
 Do not write code here. A human approves the plan before building starts.
 
