@@ -200,3 +200,94 @@ export function looksLikePath(s: string): boolean {
 export function expandHome(p: string): string {
   return p === "~" ? homedir() : p.startsWith("~/") ? join(homedir(), p.slice(2)) : p;
 }
+
+/** One problem in a draft factory, with a plain one-line fix. */
+export interface FactoryProblem {
+  problem: string;
+  fix: string;
+}
+
+export type FactoryCheckResult =
+  | { ok: true; summary: string; problems: [] }
+  | { ok: false; summary: string | null; problems: FactoryProblem[] };
+
+/**
+ * Checks a draft factory.yaml the way the server would load it, and writes nothing. Every problem
+ * comes with a plain fix; a valid draft comes with a plain-words summary of the line.
+ */
+export function checkFactory(text: string, root?: string): FactoryCheckResult {
+  try {
+    const factory = parseFactory(text, root);
+    return { ok: true, summary: summarizeFactory(factory), problems: [] };
+  } catch (e) {
+    if (!(e instanceof FactoryError)) throw e;
+    return { ok: false, summary: null, problems: e.problems.map((problem) => ({ problem, fix: fixHint(problem) })) };
+  }
+}
+
+/** A plain one-line fix for a problem reported by parseFactory. */
+export function fixHint(problem: string): string {
+  const rules: [RegExp, string][] = [
+    [/^YAML:/, "Fix the YAML syntax: check indentation (spaces, not tabs) and quotes around text with a colon."],
+    [/^version: /, "Put `version: 1` at the top of the file."],
+    [/^name: /, "Give the factory a name, for example `name: linkedin-posts`."],
+    [/^stations: (Too small|Invalid input: expected array)/i, "Add at least one station under `stations:`."],
+    [/duplicate id/, "Give each station its own id."],
+    [/guides "[^"]*": unknown role/, "Use a role listed under `roles:` in the guide's `for:`, or add that role."],
+    [/guides: file "([^"]*)" not found/, "Write that guide file, or fix its path (relative to the project folder)."],
+    [/judge "[^"]*" must use a different role/, "Pick another role for the judge, such as a reviewer: the one who did the work never grades it."],
+    [/judge "[^"]*" unknown role/, "Add the judge's role under `roles:`, or use one that is listed."],
+    [/pass rule/, 'Write the pass rule like "score >= 4".'],
+    [/rubric file "[^"]*" not found/, "Write the rubric file (what a 1 and a 5 look like), or fix its path."],
+    [/unknown role/, "Add that role under `roles:` with a one-line description, or use one that is listed."],
+    [/needs a role \(agent work\) or gate: human/, "Give the station a `role:` (an agent does it) or `gate: human` (a person does it)."],
+    [/outputs and checks need a role/, "Add a `role:` to the station, or move its outputs and checks to a station an agent works."],
+    [/decision_card needs a role/, "Add a `role:` to the station, or remove `decision_card`."],
+    [/next "[^"]*" is not a station/, 'Set `next:` to the id of a station below, or to "done".'],
+    [/on_fail.then "[^"]*" is not a station/, 'Set `on_fail.then` to "block" or to the id of a station to send the work back to.'],
+    [/instructions file "[^"]*" not found/, "Write that station guide, or put the instructions inline as text."],
+    [/duplicate output/, "Give each output of a station its own name."],
+    [/is not supported in this version/, "Use a command, judge or holdout check; for a person's decision, use `gate: human`."],
+    [/holdout "[^"]*" files must live outside/, "Move the holdout files outside the project folder, for example under ~/."],
+    [/holdout "[^"]*" files "[^"]*" not found/, "Create the holdout folder, or fix its path."],
+    [/use lowercase letters, digits and dashes/, "Use lowercase letters, digits and dashes in ids, for example `final-read`."],
+    [/use letters, digits, dash or underscore/, "Use letters, digits, dash or underscore in output names, for example `photo_idea`."],
+    [/Invalid option|expected one of/i, "Use one of the allowed values named in the problem."],
+    [/expected (string|number|boolean)/i, "Give this field a value of the type named in the problem."],
+    [/Invalid input/i, "Check this field against the examples in docs/guide.md."],
+  ];
+  for (const [re, fix] of rules) if (re.test(problem)) return fix;
+  return "Check this field against the examples in docs/guide.md.";
+}
+
+/** The line in plain words: stations in order, who works each, what is checked, where a person decides. */
+export function summarizeFactory(f: Factory): string {
+  const lines: string[] = [`Factory "${f.name}": ${f.stations.length} step${f.stations.length === 1 ? "" : "s"}.`];
+  if (f.description) lines.push(f.description);
+  f.stations.forEach((s, i) => {
+    const who = s.role ? `the ${s.role} agent` : "you";
+    const parts: string[] = [`${i + 1}. ${s.id}: done by ${who}.`];
+    if (s.description) parts.push(s.description);
+    const outs = s.outputs.filter((o) => o.name !== DECISION_OUTPUT || !s.decision_card);
+    if (outs.length) parts.push(`Hands over: ${outs.map((o) => (o.required ? o.name : `${o.name} (optional)`)).join(", ")}.`);
+    if (s.checks.length) {
+      const checks = s.checks.map((c) => {
+        if (c.type === "command") return `${c.name} (a script)`;
+        if (c.type === "judge") return `${c.name} (graded by the ${c.role} agent, ${c.pass})`;
+        if (c.type === "holdout") return `${c.name} (hidden tests)`;
+        return `${c.name} (a person)`;
+      });
+      parts.push(`Checked: ${checks.join(", ")}.`);
+      const then = s.on_fail.then === "block" ? "stops for you" : `goes back to ${s.on_fail.then}`;
+      parts.push(`On a fail: ${s.on_fail.retry ? `retries with the feedback up to ${s.on_fail.retry} time${s.on_fail.retry === 1 ? "" : "s"}, then ` : ""}${then}.`);
+    }
+    if (s.decision_card) parts.push("Writes a short decision card for you.");
+    if (s.gate === "human") parts.push(s.role ? "Then you decide: approve to go on, reject to send it back with a note." : "You decide: approve to go on, reject with a note.");
+    const next = s.next ?? f.stations[i + 1]?.id ?? "done";
+    if (next === "done" || i === f.stations.length - 1) parts.push(next === "done" ? "Then it is done." : `Then: ${next}.`);
+    else if (s.next) parts.push(`Then: ${s.next}.`);
+    lines.push(parts.join(" "));
+  });
+  lines.push("Done means: ready for you. tinyfab never publishes, sends, merges or deploys.");
+  return lines.join("\n");
+}

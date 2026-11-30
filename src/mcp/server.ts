@@ -3,7 +3,7 @@ import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/proto
 import type { ServerNotification, ServerRequest } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { Engine, EngineError, FAILURE_CAUSES } from "../engine/engine.js";
-import { FactoryError } from "../factory/schema.js";
+import { checkFactory, FactoryError } from "../factory/schema.js";
 import { MAX_WAIT_SECONDS, waitForWork } from "./wait.js";
 
 export const VERSION = "0.4.0";
@@ -60,6 +60,29 @@ async function replyWithin<T>(work: Promise<T>, ms: number, early: () => unknown
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Description of factory_check, shared by the session server and by `tinyfab connect` before a factory exists. */
+export const FACTORY_CHECK_DESCRIPTION =
+  "Checks a draft factory.yaml with the real rules and writes nothing. Returns ok, or every problem with a plain one-line fix, and a plain-words summary of the line (steps, who does each, what is checked, where the person decides). Guide, rubric and instruction files are looked for in the project folder, so write them before checking. Use it before the person starts the factory and before proposing a factory_update.";
+
+/** Adds the read-only factory_check tool to a server. `root` is the project folder. */
+export function registerFactoryCheck(server: McpServer, root: string): void {
+  server.registerTool(
+    "factory_check",
+    {
+      description: FACTORY_CHECK_DESCRIPTION,
+      inputSchema: { content: z.string().min(1).describe("The full draft factory.yaml") },
+      annotations: { readOnlyHint: true },
+    },
+    ({ content }) => {
+      try {
+        return ok(checkFactory(content, root));
+      } catch (e) {
+        return fail(e);
+      }
+    },
+  );
 }
 
 /** The MCP server of one session, plus what to do when that session ends. */
@@ -166,6 +189,8 @@ export function createSessionServer(engine: Engine, opts: SessionOptions = {}): 
     { description: "Describes the factory: stations in order, roles, outputs, checks and task counts per state." },
     () => run(() => engine.describe()),
   );
+
+  registerFactoryCheck(server, engine.root);
 
   server.registerTool(
     "factory_update",

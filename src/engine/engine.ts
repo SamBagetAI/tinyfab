@@ -112,6 +112,11 @@ export class Engine {
   /** Attempts whose checks are running in this process right now, so they never run twice. */
   private checksInFlight = new Set<number>();
 
+  /** True while any check of this process is running (used by `serve --idle`). */
+  checksRunning(): boolean {
+    return this.checksInFlight.size > 0;
+  }
+
   constructor(opts: EngineOptions) {
     this.root = opts.root;
     this.factory = opts.factory;

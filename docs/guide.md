@@ -17,13 +17,33 @@ tinyfab serve                              # MCP at http://127.0.0.1:4317/mcp, U
 | Command | What it does |
 |---|---|
 | `tinyfab init [--template content\|dev\|blank]` | Writes the starter files; never overwrites one that exists. |
-| `tinyfab serve [--port 4317]` | Runs the MCP server and the UI, for this machine only. |
+| `tinyfab serve [--port <n>] [--idle <minutes>]` | Runs the MCP server and the UI, for this machine only, on port 4317 or, when it is busy, the next free one up to 4336 (`--port` forces one). Writes `.tinyfab/server.json` so `connect` can find it. Refuses to start when a server already runs for the folder (found through `server.json` or `/health` on those ports) and names its port, so two servers never share one database; while it runs it holds `.tinyfab/serve.lock` (its pid), so two serves started at the same moment cannot both start. With `--idle`, stops after that many minutes with no MCP session, no open board and no check running. |
+| `tinyfab connect` | MCP on stdio for one agent session: starts or reuses the server of the folder (see below). |
 | `tinyfab validate` | Checks `factory.yaml` and says what is wrong in plain words. |
 | `tinyfab status` | Prints the board. Reads only: safe next to a running server, and waits up to 2 seconds if the server is busy writing. It never changes the database file. With no server running it also creates no files on Node 22.15 or later (on Node 22.13 and 22.14, SQLite may leave an empty `tinyfab.db-wal`); with one running, SQLite may update its shared-memory file (`tinyfab.db-shm`), which is normal. |
 | `tinyfab mcp-config [claude\|codex\|gemini]` | Prints how to connect an agent and keep human actions on "ask". |
 
 All commands take `--dir <folder>`. Everything tinyfab keeps lives in that folder: the database in
 `.tinyfab/tinyfab.db` and every output as a plain file in `.tinyfab/tasks/<task>/<station>/<n>/`.
+
+### tinyfab connect
+
+`tinyfab connect --dir <folder>` is an MCP server on stdio for one agent session, and an MCP client
+of the folder's local server, for clients that start their MCP servers themselves (a Claude Code
+plugin, for example). It reads `.tinyfab/server.json` (port, pid, version, root, written by
+`serve`) and asks `/health`, which names the folder the server runs for; without a `server.json` it
+asks `/health` on ports 4317 to 4336. If no server answers for this folder, one connect takes `.tinyfab/server.lock` and starts `tinyfab serve --idle 30` in the
+background (its output goes to `.tinyfab/server.log`); the others wait for it. Each session gets
+its own MCP session on the server, so leases, judge independence and freeing work when a session
+ends work as with a direct connection: when the client closes, connect ends its session at once and
+the work it held goes back to the queue.
+
+A server started before this version does not name its folder in `/health`, so connect cannot recognise it: restart a running tinyfab after updating, before you use connect.
+
+Before `factory.yaml` exists, connect serves `factory_check` only. When a valid `factory.yaml`
+appears, it starts relaying and tells the client the tools changed. When its version differs from
+the running server's, it still relays and says so in its instructions; stop that server and the
+next session starts the new one.
 
 Running it on an always-on home server or VM next to your agents, and looking at the board from a
 laptop or phone through an SSH tunnel: see [home-server.md](home-server.md).
@@ -209,6 +229,7 @@ Agents start with `agent_register` (a name and the roles it works; Claude Code s
 | Tool | For |
 |---|---|
 | `agent_register`, `factory_describe` | joining and reading the factory |
+| `factory_check` | checking a draft `factory.yaml` without writing anything: `ok` or every problem with a one-line fix, and the line in plain words |
 | `task_create`, `task_list`, `task_get`, `trace_get`, `task_cancel` (after `agent_register`) | tasks |
 | `task_claim`, `task_heartbeat`, `task_title`, `task_release`, `task_submit` | doing the work at a station (`task_claim` can wait for work, see below) |
 | `check_claim`, `check_report` | judging someone else's work (`check_claim` can wait too) |

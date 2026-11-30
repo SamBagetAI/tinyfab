@@ -8,7 +8,7 @@
   <a href="https://github.com/SamBagetAI/tinyfab/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/SamBagetAI/tinyfab/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-1a3ad8"></a>
   <img alt="Claude Code" src="https://img.shields.io/badge/for-Claude%20Code-d97757?logo=claude&logoColor=white">
-  <a href="docs/guide.md#mcp-tools"><img alt="MCP" src="https://img.shields.io/badge/MCP-18%20tools-black"></a>
+  <a href="docs/guide.md#mcp-tools"><img alt="MCP" src="https://img.shields.io/badge/MCP-24%20tools-black"></a>
   <img alt="Node" src="https://img.shields.io/badge/node-%E2%89%A522.13-5fa04e?logo=nodedotjs&logoColor=white">
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&logoColor=white">
   <img alt="SQLite" src="https://img.shields.io/badge/SQLite-local-336791?logo=sqlite&logoColor=white">
