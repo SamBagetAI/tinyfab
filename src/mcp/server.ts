@@ -382,10 +382,8 @@ export function createSessionServer(engine: Engine, opts: SessionOptions = {}): 
     ({ task_id, note, send_to }) =>
       run(() => {
         const task = engine.reject(task_id, note, send_to, needAgent());
-        const learning = engine.learnings({ task_id, state: "proposed", limit: 1 })[0];
-        return learning
-          ? { ...task, learning_proposed: learning, next: `Tell the human: learning ${learning.id} is proposed for "${learning.station}" ("${learning.text}"). They can accept or drop it.` }
-          : task;
+        const l = task.learning_proposed;
+        return l ? { ...task, next: `Tell the human: learning ${l.id} is proposed for "${l.station}" ("${l.text}"). They can accept or drop it.` } : task;
       }),
   );
 

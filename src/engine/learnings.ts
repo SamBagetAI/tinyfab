@@ -37,13 +37,29 @@ export function learningsFile(station: string): string {
 }
 
 /**
- * The proposed text of a reason: its first plain line, without list marks, heading marks, emphasis or
- * code ticks, cut at LEARNING_MAX characters on a word. Null when there is nothing to say.
+ * A verdict or a score at the start of a line ("Fail.", "Not yet:", "Close.", "Score: 2/5", "3/5 -"),
+ * with what follows it. Reviews often open this way; the verdict says nothing about what to fix.
+ * A word must end with punctuation or the line, so "No source for the number" keeps its "No".
+ */
+const VERDICT =
+  /^(?:verdict\s*:\s*)?(?:fail(?:ed|s|ing)?|pass(?:ed|es)?|not yet|not quite|close|almost|nope|no|rejected?|needs work|score\s*:?\s*\d+(?:\.\d+)?(?:\s*\/\s*\d+)?|\d+(?:\.\d+)?\s*\/\s*\d+)(?:\s*\([^)]*\))?\s*(?:[.:;,!-]+|$)\s*/i;
+
+/** A line without its leading verdicts and scores; empty when the line was only a verdict. */
+function withoutVerdict(line: string): string {
+  let rest = line;
+  for (let m = VERDICT.exec(rest); m && m[0]; m = VERDICT.exec(rest)) rest = rest.slice(m[0].length);
+  return rest.trim();
+}
+
+/**
+ * The proposed text of a reason: its first plain line that states the reason, without list marks,
+ * heading marks, emphasis, code ticks or a leading verdict ("Fail.", "Not yet:", "Score 2:"), cut at
+ * LEARNING_MAX characters on a word. Null when no line says more than a verdict.
  */
 export function learningText(reason: string): string | null {
   const line = reason
     .split("\n")
-    .map((l) => l.replace(/^\s*(?:#+|[-*]|\d+\.)\s+/, "").replace(/[*_`]/g, "").replace(/\s+/g, " ").trim())
+    .map((l) => withoutVerdict(l.replace(/^\s*(?:#+|[-*]|\d+\.)\s+/, "").replace(/[*_`]/g, "").replace(/\s+/g, " ").trim()))
     .find(Boolean);
   if (!line) return null;
   if (line.length <= LEARNING_MAX) return line;

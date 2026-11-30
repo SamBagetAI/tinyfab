@@ -970,14 +970,16 @@ export class Engine {
     const actor = `human(via ${via.name})`;
     const target = sendTo ? this.station(sendTo).id : station.role ? station.id : this.lastWorkedStation(taskId);
     const feedback = `Rejected at "${station.id}": ${note}`;
+    let learning: number | null = null;
     if (!target) {
       this.setState(taskId, "blocked", feedback);
       this.event(taskId, "task_blocked", actor, { reason: "rejected, no station to send back to" });
     } else {
-      this.proposeLearning(taskId, target, note, "reject");
+      learning = this.proposeLearning(taskId, target, note, "reject");
       this.enterStation(taskId, target, feedback, actor);
     }
-    return this.task(taskId);
+    // Only a learning this reject proposed or counted, never an older one from the same task.
+    return { ...this.task(taskId), ...(learning !== null ? { learning_proposed: this.learning(learning) } : {}) };
   }
 
   unblock(taskId: number, note: string, viaAgentId: string) {
@@ -1439,28 +1441,33 @@ export class Engine {
 
   /**
    * Turns a reason into a proposed learning for a station. A reason already in the station file is
-   * skipped; one that matches an open proposal adds to its `seen` count instead of a new row.
-   * Built by tinyfab from the text, never by a model, and never written to a file here.
+   * skipped; one that matches an open proposal from another task adds to its `seen` count (one per
+   * task, so a retry repeating the reason counts nothing) instead of a new row. Built by tinyfab from
+   * the text, never by a model, and never written to a file here. Returns the id it created or
+   * counted, or null when it did neither.
    */
-  private proposeLearning(taskId: number, stationId: string, reason: string, source: LearningSource) {
+  private proposeLearning(taskId: number, stationId: string, reason: string, source: LearningSource): number | null {
     const text = learningText(reason);
-    if (!text) return;
+    if (!text) return null;
     const norm = normalizeLearning(text);
-    if (!norm || readLearnings(this.root, stationId).some((l) => normalizeLearning(l) === norm)) return;
+    if (!norm || readLearnings(this.root, stationId).some((l) => normalizeLearning(l) === norm)) return null;
     const open = this.db
       .prepare("SELECT id, seen, task_ids_json FROM learnings WHERE state = 'proposed' AND station = ? AND norm = ?")
       .get(stationId, norm) as { id: number; seen: number; task_ids_json: string } | undefined;
     if (open) {
       const ids = JSON.parse(open.task_ids_json) as number[];
-      if (!ids.includes(taskId)) ids.push(taskId);
-      this.db.prepare("UPDATE learnings SET seen = seen + 1, task_ids_json = ? WHERE id = ?").run(JSON.stringify(ids), open.id);
-      this.event(taskId, "learning_seen_again", "system", { learning_id: open.id, station: stationId, source, seen: open.seen + 1 });
-      return;
+      if (ids.includes(taskId)) return null;
+      ids.push(taskId);
+      this.db.prepare("UPDATE learnings SET seen = ?, task_ids_json = ? WHERE id = ?").run(ids.length, JSON.stringify(ids), open.id);
+      this.event(taskId, "learning_seen_again", "system", { learning_id: open.id, station: stationId, source, seen: ids.length });
+      return open.id;
     }
     const res = this.db
       .prepare("INSERT INTO learnings (station, text, norm, state, source, task_id, seen, task_ids_json, created_at) VALUES (?, ?, ?, 'proposed', ?, ?, 1, ?, ?)")
       .run(stationId, text, norm, source, taskId, JSON.stringify([taskId]), this.ts());
-    this.event(taskId, "learning_proposed", "system", { learning_id: Number(res.lastInsertRowid), station: stationId, source, text });
+    const id = Number(res.lastInsertRowid);
+    this.event(taskId, "learning_proposed", "system", { learning_id: id, station: stationId, source, text });
+    return id;
   }
 
   private learning(id: number): LearningRow {

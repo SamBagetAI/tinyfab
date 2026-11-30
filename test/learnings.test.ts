@@ -62,6 +62,19 @@ describe("learnings: text", () => {
     expect(learningText("  \n ")).toBeNull();
     expect(normalizeLearning("Cite a SOURCE, for every number!")).toBe(normalizeLearning("cite a source for every number"));
   });
+
+  it("skips a leading verdict or score and takes the line that states the reason", () => {
+    expect(learningText("Fail.\nThe second sentence claims a number with no source.")).toBe("The second sentence claims a number with no source.");
+    expect(learningText("Not yet: the tone is salesy.")).toBe("the tone is salesy.");
+    expect(learningText("Close. One line to change: cut the last sentence.")).toBe("One line to change: cut the last sentence.");
+    expect(learningText("**Score: 2/5**\n\n- Cite it or cut it")).toBe("Cite it or cut it");
+    expect(learningText("Fail (score 2): no test for the new route")).toBe("no test for the new route");
+    // A word that starts a reason is kept.
+    expect(learningText("No source for the number")).toBe("No source for the number");
+    expect(learningText("Close the file handle after reading")).toBe("Close the file handle after reading");
+    // Only verdicts: nothing to learn.
+    expect(learningText("Fail.\nNot yet.\nScore 2")).toBeNull();
+  });
 });
 
 describe("learnings: engine", () => {
@@ -136,6 +149,44 @@ describe("learnings: engine", () => {
     expect(() => s.e.acceptLearning(id, undefined, s.human.id)).toThrow(/already accepted/);
     expect(() => s.e.dropLearning(id, undefined, s.human.id)).toThrow(/already accepted/);
     expect(s.e.learningSummary().accepted).toMatchObject({ draft: 1, brief: 0 });
+  });
+
+  it("a review that opens with a verdict proposes its reason; two reasons stay two proposals", async () => {
+    const s = setup();
+    await judgeFails(s, "Fail.\nThe second sentence claims a number with no source. Cite it or cut it.");
+    await judgeFails(s, "Fail.\nThe tone is salesy; drop the exclamation marks.");
+    expect(s.e.learnings().map((l) => [l.text, l.seen])).toEqual([
+      ["The tone is salesy; drop the exclamation marks.", 1],
+      ["The second sentence claims a number with no source. Cite it or cut it.", 1],
+    ]);
+    // A review with nothing but a verdict proposes nothing.
+    const bare = await judgeFails(s, "Fail.");
+    expect(s.e.learnings({ task_id: bare.id })).toEqual([]);
+  });
+
+  it("seen counts tasks, not retries of the same task", async () => {
+    const s = setup();
+    const t = await judgeFails(s, "Fail.\nCite a source for every number.");
+    // The retry of the same task gets the same reason again: still one task.
+    s.e.claim(s.writer.id, "writer");
+    await s.e.submit(s.writer.id, t.id, { text: SHORT });
+    await s.e.reportCheck(s.reviewer.id, s.e.claimCheck(s.reviewer.id)!.check.id, 2, "Not yet: cite a source for every number");
+    expect(s.e.learnings()).toMatchObject([{ seen: 1, task_ids: [t.id] }]);
+    expect(s.e.trace(t.id).map((ev) => ev.type)).not.toContain("learning_seen_again");
+    const other = await judgeFails(s, "Cite a source for every number!");
+    expect(s.e.learnings()).toMatchObject([{ seen: 2, task_ids: [t.id, other.id] }]);
+  });
+
+  it("a reject reports only the learning it proposed, never an older one of the same task", async () => {
+    const s = setup();
+    // The task first fails a review (a learning for draft), then passes and reaches the gate.
+    const t = await judgeFails(s, "Cite a source for every number.");
+    s.e.claim(s.writer.id, "writer");
+    await s.e.submit(s.writer.id, t.id, { text: SHORT });
+    for (let c = s.e.claimCheck(s.reviewer.id); c; c = s.e.claimCheck(s.reviewer.id)) await s.e.reportCheck(s.reviewer.id, c.check.id, 5, "fine");
+    // A reject whose note is only a verdict proposes nothing, and says nothing about the older one.
+    expect(s.e.reject(t.id, "Not yet.", undefined, s.human.id)).not.toHaveProperty("learning_proposed");
+    expect(s.e.learnings({ task_id: t.id })).toHaveLength(1);
   });
 
   it("refuses an empty or multi-line rewrite", async () => {

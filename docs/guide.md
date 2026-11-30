@@ -226,13 +226,17 @@ to file work found along the way.
 A reason you give once should not be lost after the retry. When you reject a task (`task_reject`)
 or a judge fails one, tinyfab turns the reason into a proposed one-line learning for the station
 that did the work: for a reject, the station the task goes back to; for a failed judge, the station
-of the attempt. The text is the first plain line of your note or of the judge's comments, at most
-160 characters; no model writes it. Failed command checks (test output) and rejects that block a
-task make none.
+of the attempt. The text is the first plain line of your note or of the judge's comments that
+states a reason, at most 160 characters; no model writes it. A leading verdict or score ("Fail.",
+"Not yet:", "Close.", "Score: 2/5") is skipped, and a note that is only a verdict proposes nothing.
+Failed command checks (test output) and rejects that block a task make none.
 
-Proposals are short and never repeat: the same reason again (ignoring case and punctuation) adds
-to the open proposal's count, shown as "seen 3 times" with every task that gave it, and a reason
-already in the station's file is not proposed again.
+Proposals are short and never repeat: the same reason from another task (ignoring case and
+punctuation) adds to the open proposal's count, shown as "seen 3 times" (three tasks) with every
+task that gave it. A retry of the same task that gets the same reason again counts nothing: the
+work is not fixed yet, the mistake did not come back elsewhere. A reason already in the station's
+file is not proposed again. The `task_reject` reply names the learning that reject proposed or
+counted, if any.
 
 Nothing changes until you decide. A proposal shows on its task page (with the sentence to say, for
 example `accept learning 4`), on the Factory page under "Learnings waiting for you", and as a small
@@ -501,7 +505,7 @@ node dist/cli.js serve --dir speed --port 4318
 ```
 
 Sessions opened in this repository reach it as the `tinyfab-speed` server (`.mcp.json`), next to
-`tinyfab` for the dogfood line on 4317. Its five human actions are on "ask" in
+`tinyfab` for the dogfood line on 4317. Its seven human actions are on "ask" in
 `.claude/settings.json`, like the dogfood ones.
 
 Both sides show the same made-up tasks (`scripts/demo.mjs`) at the same frozen time. `looks` needs
