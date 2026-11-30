@@ -6,7 +6,7 @@ import { Engine, EngineError, FAILURE_CAUSES } from "../engine/engine.js";
 import { checkFactory, FactoryError } from "../factory/schema.js";
 import { MAX_WAIT_SECONDS, waitForWork } from "./wait.js";
 
-export const VERSION = "0.4.0";
+export const VERSION = "0.5.0";
 
 /** Tools that act for a human. Keep them on "ask every time" in your agent. */
 export const HUMAN_TOOLS = ["task_approve", "task_reject", "task_unblock", "task_create_at", "factory_update", "learning_accept", "learning_drop"] as const;

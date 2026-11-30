@@ -1,0 +1,12 @@
+{
+  "name": "tinyfab",
+  "description": "tinyfab: design and run your own local software factory from Claude Code.",
+  "owner": { "name": "SamBagetAI" },
+  "plugins": [
+    {
+      "name": "tinyfab",
+      "source": "./plugin",
+      "description": "Describe your work in your own words, agree on a line of steps, checks and approvals, and get a working local factory and board. Nothing leaves your machine."
+    }
+  ]
+}
