@@ -23,3 +23,15 @@ describe("tinyfab mcp-config", () => {
     expect(out).toContain("priority = 999");
   });
 });
+
+describe("ask rules for the plugin", () => {
+  it("cover every human tool under the plugin's tool names too", async () => {
+    const { askRules } = await import("../src/main.js");
+    const { HUMAN_TOOLS } = await import("../src/mcp/server.js");
+    for (const t of HUMAN_TOOLS) {
+      expect(askRules()).toContain(`mcp__tinyfab__${t}`);
+      expect(askRules()).toContain(`mcp__plugin_tinyfab_tinyfab__${t}`);
+    }
+    expect(mcpConfig("claude", 4317)).toContain('"mcp__plugin_tinyfab_tinyfab__task_approve"');
+  });
+});

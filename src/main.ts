@@ -16,6 +16,7 @@ const HELP = `tinyfab ${VERSION}: run your own factory, with your agents over MC
 Usage:
   tinyfab init [--template content|dev|blank]   write factory.yaml and starter files here
   tinyfab serve [--port <n>] [--idle <min>]  start the MCP server and the board (port ${DEFAULT_PORT}, or the next free one)
+  tinyfab connect                           MCP on stdio for one agent session: starts or reuses the server here
   tinyfab validate                          check factory.yaml
   tinyfab status                            print task counts per station (server running or not)
   tinyfab mcp-config [claude|codex|gemini]  print how to connect an agent
@@ -44,6 +45,10 @@ export async function main(argv: string[]): Promise<number> {
           port: opts.port === undefined ? undefined : Number(opts.port),
           idleMinutes: opts.idle === undefined ? undefined : Number(opts.idle),
         });
+      case "connect": {
+        const { runConnect } = await import("./connect.js");
+        return await runConnect(root);
+      }
       case "mcp-config":
         console.log(mcpConfig(String(opts._[0] ?? "claude"), Number(opts.port ?? DEFAULT_PORT)));
         return 0;
@@ -263,9 +268,17 @@ function watchFactory(root: string, engine: Engine): () => void {
   };
 }
 
+/**
+ * The Claude Code "ask" rules for the human tools, under both names: the server added by hand
+ * (`mcp__tinyfab__`) and the one the plugin brings (`mcp__plugin_tinyfab_tinyfab__`).
+ */
+export function askRules(): string[] {
+  return ["mcp__tinyfab__", "mcp__plugin_tinyfab_tinyfab__"].flatMap((prefix) => HUMAN_TOOLS.map((t) => `${prefix}${t}`));
+}
+
 export function mcpConfig(client: string, port: number): string {
   const url = `http://127.0.0.1:${port}/mcp`;
-  const ask = HUMAN_TOOLS.map((t) => `"mcp__tinyfab__${t}"`).join(", ");
+  const ask = askRules().map((t) => `"${t}"`).join(", ");
   if (client === "codex") {
     return `# ~/.codex/config.toml
 [mcp_servers.tinyfab]
@@ -291,7 +304,8 @@ priority = 999
   return `# Connect Claude Code (run in your project):
 claude mcp add --transport http tinyfab ${url}
 
-# Keep human actions on "ask every time" (.claude/settings.json):
+# Keep human actions on "ask every time" (.claude/settings.json). The second set of names is for
+# the tinyfab plugin, if you installed it:
 {
   "permissions": {
     "ask": [${ask}]
