@@ -4,9 +4,9 @@ import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { ensureServer } from "../src/connect.js";
-import { findServer } from "../src/discovery.js";
+import { findServer, pidAlive } from "../src/discovery.js";
 import { main, PORT_RANGE, serverInfoPath, startServe, type Serving } from "../src/main.js";
 import { VERSION } from "../src/mcp/server.js";
 import { tempProject } from "./helpers.js";
@@ -127,5 +127,36 @@ describe("tinyfab serve", () => {
     expect(errors[0]).toContain('--idle needs a number of minutes above 0, got "abc"');
     expect(errors[2]).toContain("--port needs a port number");
     expect(existsSync(serverInfoPath(root))).toBe(false);
+  });
+
+  it("holds serve.lock while it runs: refuses when a live process holds it, takes over a dead one's", async () => {
+    const root = tempProject();
+    mkdirSync(join(root, ".tinyfab"), { recursive: true });
+    const lock = join(root, ".tinyfab", "serve.lock");
+    writeFileSync(lock, String(process.ppid)); // a live process that is not a tinyfab server
+    await expect(startServe(root, { port: 0 })).rejects.toThrow(`(process ${process.ppid})`);
+    let dead = 999_999;
+    while (pidAlive(dead)) dead++;
+    writeFileSync(lock, String(dead));
+    const s = await startServe(root, { port: 0 });
+    expect(readFileSync(lock, "utf8")).toBe(String(process.pid));
+    await s.stop();
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it("leaves no timer behind after skipping a busy port", async () => {
+    let busy = -1;
+    for (const p of PORT_RANGE.slice(0, -1)) {
+      if (await listenOn(p)) {
+        busy = p;
+        break;
+      }
+    }
+    const timers = () => process.getActiveResourcesInfo().filter((r) => r === "Timeout").length;
+    const before = timers();
+    const s = await startServe(tempProject());
+    expect(s.port).toBeGreaterThan(busy);
+    await s.stop();
+    expect(timers()).toBeLessThanOrEqual(before);
   });
 });

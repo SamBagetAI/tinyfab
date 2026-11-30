@@ -7,7 +7,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult, type Tool } from "@modelcontextprotocol/sdk/types.js";
-import { findServer } from "./discovery.js";
+import { findServer, releaseLock, takeLock } from "./discovery.js";
 import { checkFactory } from "./factory/schema.js";
 import { FACTORY_CHECK_DESCRIPTION, HUMAN_TOOLS, VERSION } from "./mcp/server.js";
 
@@ -24,8 +24,8 @@ export const CONNECT_IDLE_MINUTES = 30;
 /** Above the longest wait of task_claim and check_claim (300 s). */
 const CALL_TIMEOUT_MS = 330_000;
 const START_TIMEOUT_MS = 30_000;
-/** A lock older than this was left by a connect that died while starting the server. */
-const STALE_LOCK_MS = 60_000;
+/** A lock older than this was left by a connect that hangs (shorter than START_TIMEOUT_MS). A lock whose holder is gone is taken over at once. */
+const STALE_LOCK_MS = 20_000;
 
 const FACTORY_CHECK_TOOL: Tool = {
   name: "factory_check",
@@ -52,21 +52,15 @@ export async function ensureServer(root: string): Promise<{ port: number; versio
   const lock = join(dir, "server.lock");
   const deadline = Date.now() + START_TIMEOUT_MS;
   while (Date.now() < deadline) {
-    let fd: number | null = null;
-    try {
-      fd = openSync(lock, "wx");
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-    }
-    if (fd !== null) {
-      closeSync(fd);
+    const holder = takeLock(lock);
+    if (holder === null) {
       try {
         const again = await findServer(root); // started by another connect just before we took the lock
         if (again) return { ...again, started: false };
         const s = await startDetached(root, deadline);
         return { ...s, started: true };
       } finally {
-        rmSync(lock, { force: true });
+        releaseLock(lock);
       }
     }
     // Another connect is starting it: wait for it to answer, or for its lock to go stale.

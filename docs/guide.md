@@ -128,7 +128,7 @@ tinyfab serve                              # MCP at http://127.0.0.1:4317/mcp, U
 | Command | What it does |
 |---|---|
 | `tinyfab init [--template content\|dev\|blank]` | Writes the starter files; never overwrites one that exists. |
-| `tinyfab serve [--port <n>] [--idle <minutes>]` | Runs the MCP server and the UI, for this machine only, on port 4317 or, when it is busy, the next free one up to 4336 (`--port` forces one). Writes `.tinyfab/server.json` so `connect` can find it. Refuses to start when a server already runs for the folder (found through `server.json` or `/health` on those ports) and names its port, so two servers never share one database. With `--idle`, stops after that many minutes with no MCP session, no open board and no check running. |
+| `tinyfab serve [--port <n>] [--idle <minutes>]` | Runs the MCP server and the UI, for this machine only, on port 4317 or, when it is busy, the next free one up to 4336 (`--port` forces one). Writes `.tinyfab/server.json` so `connect` can find it. Refuses to start when a server already runs for the folder (found through `server.json` or `/health` on those ports) and names its port, so two servers never share one database; while it runs it holds `.tinyfab/serve.lock` (its pid), so two serves started at the same moment cannot both start. With `--idle`, stops after that many minutes with no MCP session, no open board and no check running. |
 | `tinyfab connect` | MCP on stdio for one agent session: starts or reuses the server of the folder (see below). |
 | `tinyfab validate` | Checks `factory.yaml` and says what is wrong in plain words. |
 | `tinyfab status` | Prints the board. Reads only: safe next to a running server, and waits up to 2 seconds if the server is busy writing. It never changes the database file. With no server running it also creates no files on Node 22.15 or later (on Node 22.13 and 22.14, SQLite may leave an empty `tinyfab.db-wal`); with one running, SQLite may update its shared-memory file (`tinyfab.db-shm`), which is normal. |
@@ -148,6 +148,8 @@ background (its output goes to `.tinyfab/server.log`); the others wait for it. E
 its own MCP session on the server, so leases, judge independence and freeing work when a session
 ends work as with a direct connection: when the client closes, connect ends its session at once and
 the work it held goes back to the queue.
+
+A server started before this version does not name its folder in `/health`, so connect cannot recognise it: restart a running tinyfab after updating, before you use connect.
 
 Before `factory.yaml` exists, connect serves `factory_check` only. When a valid `factory.yaml`
 appears, it starts relaying and tells the client the tools changed. When its version differs from
