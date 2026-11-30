@@ -1,8 +1,9 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { loadFactory } from "../src/factory/schema.js";
+import { HUMAN_TOOLS } from "../src/mcp/server.js";
 
 const speed = join(dirname(fileURLToPath(import.meta.url)), "..", "speed");
 
@@ -29,5 +30,18 @@ describe("the speed line", () => {
 
   it("keeps you at both ends: the plan and the merge", () => {
     expect(factory.stations.filter((s) => s.gate === "human").map((s) => s.id)).toEqual(["plan", "merge-ready"]);
+  });
+});
+
+describe("this repository's agent settings", () => {
+  const root = join(speed, "..");
+  const servers = JSON.parse(readFileSync(join(root, ".mcp.json"), "utf8")).mcpServers as Record<string, { url: string }>;
+  const ask = JSON.parse(readFileSync(join(root, ".claude", "settings.json"), "utf8")).permissions.ask as string[];
+
+  it("keeps the human actions of every tinyfab server on ask, the speed line included", () => {
+    expect(servers["tinyfab-speed"]?.url).toBe("http://127.0.0.1:4318/mcp");
+    for (const server of Object.keys(servers)) {
+      for (const tool of HUMAN_TOOLS) expect(ask).toContain(`mcp__${server}__${tool}`);
+    }
   });
 });

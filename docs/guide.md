@@ -437,6 +437,10 @@ checks at `build`, both run by tinyfab on a clean checkout of the branch and com
 node dist/cli.js serve --dir speed --port 4318
 ```
 
+Sessions opened in this repository reach it as the `tinyfab-speed` server (`.mcp.json`), next to
+`tinyfab` for the dogfood line on 4317. Its five human actions are on "ask" in
+`.claude/settings.json`, like the dogfood ones.
+
 Both sides show the same made-up tasks (`scripts/demo.mjs`) at the same frozen time. `looks` needs
 Google Chrome. The scripts are read from `speed/checks/` in your folder, not from the branch, so a
 builder cannot change what measures its work. The pictures do not prove the UI still behaves the
