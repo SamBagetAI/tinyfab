@@ -329,10 +329,20 @@ Light only. Every page works at 375 px.
 ```
 npx tinyfab init [--template content|dev|blank]   # writes factory.yaml + guides + rubrics
 npx tinyfab serve [--port <n>] [--idle <min>]      # MCP server + UI; 4317 or the next free port to 4336; writes .tinyfab/server.json
-npx tinyfab connect [--dir <folder>]               # MCP on stdio; starts or reuses the folder's server
+npx tinyfab connect [--dir <folder>]               # MCP on stdio; starts or reuses the folder's server (used by the Claude Code plugin)
 npx tinyfab validate                               # checks factory.yaml
 npx tinyfab mcp-config [claude|codex|gemini]       # prints the snippet to connect an agent
 ```
+
+### 9.1 The Claude Code plugin
+
+`plugin/` (listed by `.claude-plugin/marketplace.json` at the repo root) holds a manifest, an
+`.mcp.json` that runs `npx -y github:SamBagetAI/tinyfab#v<version> connect --dir ${CLAUDE_PROJECT_DIR}`,
+and three skills: `design` (designs a factory from the person's own description and builds it only
+after they agree), `board` and `agents`. Decisions: the design flow never starts from a template;
+the plugin allows no tool (plugins cannot set permission rules, and the human tools stay on ask);
+`connect` never writes the factory; the server it starts listens on 127.0.0.1 only and stops after
+30 idle minutes. A release is a tag `v<version>` matching `package.json`, which the plugin pins.
 
 ## 10. Milestones
 
